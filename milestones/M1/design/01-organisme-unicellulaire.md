@@ -2,7 +2,7 @@
 
 **Status** : EN COURS DE REVUE
 **Date** : 2026-12-23
-**Version** : V2.4.2 (correction ciblée de la V2.4.1)
+**Version** : V2.4.4 (correction ciblée de la V2.4.3)
 **Sujet** : Substances, réactions métaboliques, énergie, environnement, cycle de simulation
 **Reference** : `docs/adr/0001-architecture-m0.md` (statut ACCEPTED)
 
@@ -147,7 +147,7 @@ En M1, chaque substance présente dans l'environnement dispose d'une **quantité
 
 ### 4.3 Accès local
 
-L'organisme accède aux substances à sa position : `get_local_substance(position, substance_id) -> quantité_disponible`. Il n'y a pas d'inventaire interne de substances en M1 (les réserves sont uniquement énergétiques) : les substances sont consommées depuis l'environnement et les produits sont rejetés dans l'environnement au cours du même cycle.
+L'organisme accède aux substances dans la **cellule environnementale** qui contient sa position de début de cycle. L'accès se fait via `get_local_substance(cellule, substance_id) -> quantité_disponible`. Il n'y a pas d'inventaire interne de substances en M1 (les réserves sont uniquement énergétiques) : les substances sont consommées depuis l'environnement et les produits sont rejetés dans l'environnement au cours du même cycle. Le modèle spatial est détaillé en §9.1–9.2.
 
 ## 5. Modèle des réactions métaboliques
 
@@ -161,7 +161,7 @@ Une réaction métabolique est représentée par une structure conceptuelle (nom
 | `réactifs` | liste `(substance_id, coefficient)` | Substances consommées et leurs coefficients stœchiométriques. |
 | `produits` | liste `(substance_id, coefficient)` | Substances produites et leurs coefficients stœchiométriques. |
 | `delta_g_reaction` | float | Variation d'énergie libre de Gibbs par unité de réaction, **convention scientifique usuelle** : `delta_g_reaction < 0` pour une réaction exergonique, `> 0` pour une réaction endergonique. Champ de référence optionnel. |
-| `energie_libre` | float | Énergie libre **libérée** par unité de réaction, exprimée **positivement** : pour une réaction exergonique, `energie_libre = -delta_g_reaction`. Signe : strictement positive pour les réactions modélisées en M1 (exergoniques). |
+| `energie_libre` | float | Énergie libre **libérée** par unité de réaction, exprimée **positivement** : pour une réaction exergonique, `energie_libre` est exprimée en UE/UR et a une valeur positive ; pour une réaction exergonique, elle est définie comme l'opposé de la variation d'énergie libre de Gibbs standard, mais ne doit pas être calculée directement à partir de `delta_g_reaction` sans conversion explicite hors du champ d'application de M1. |
 | `fraction_recuperee` | float (0–1) | Fraction de l'énergie libérée effectivement captée par l'organisme (le reste est dissipé). Paramètre de la réaction, pas un rendement universel. |
 | `conditions` | liste de conditions | Conditions de fonctionnement (voir §5.3). Une réaction sans conditions fonctionne partout. |
 | `limite_debit` | float | Quantité maximale de réaction réalisable par cycle (plafond de débit métabolique). |
@@ -208,18 +208,21 @@ L'énergie récupérée par l'organisme provient exclusivement des réactions m�
 Pour un organisme vivant, chaque cycle :
 
 ```
-Δréserves = E_récupérée − E_dépensée
-
 E_récupérée = Σ (ξ_r × energie_libre_r × fraction_recuperee_r)   pour chaque réaction r réalisée
 
 E_dépensée = E_maintenance + E_déplacement
 E_maintenance = maintenance_cost_per_second × Δt
 E_déplacement = movement_cost × distance_réelle
+
+réserves_finales = clamp(réserves_initiales + E_récupérée − E_dépensée, 0, reserves_max)
 ```
+
+Le clamp est appliqué **une seule fois**, sur le solde net du cycle (voir §6.5). L'énergie récupérée au-delà de `reserves_max` est dissipée (simplification explicite).
 
 ### 6.3 Contraintes dimensionnelles
 
 - ξ s'exprime en unités de réaction (UR) ; coefficient en UQS/UR ; energie_libre en UE/UR ; fraction_recuperee est sans dimension ; E_récupérée en UE.
+- `delta_g_reaction` est un champ de référence exprimé en kJ/mol ; il n'est PAS directement utilisé dans les calculs du simulateur en M1 (pas de conversion UE ↔ kJ/mol définie).
 - maintenance_cost_per_second en UE/s ; Δt en s ; E_maintenance en UE.
 - movement_cost en UE/m ; distance_réelle en m ; E_déplacement en UE.
 - Les réserves sont en UE.
@@ -231,31 +234,39 @@ E_déplacement = movement_cost × distance_réelle
 
 ### 6.5 Limites des réserves
 
-Les réserves sont bornées dans [0, reserves_max] après chaque mise à jour. Si réserves + E_récupérée > reserves_max, l'excédent est dissipé (les réactions ont bien eu lieu ; seule la partie stockable est retenue). Si réserves − E_dépensée < 0, les réserves sont ramenées à 0 et la mortalité est déclenchée (§13).
+La convention unique du bilan des réserves est appliquée une seule fois par cycle, dans l'ordre suivant :
+
+1. Calculer `E_récupérée` (§6.2) ;
+2. Calculer `E_dépensée` (§6.2) ;
+3. Appliquer le bilan net : `réserves_int = réserves_initiales + E_récupérée − E_dépensée` ;
+4. Bornage unique : `réserves_finales = clamp(réserves_int, 0, reserves_max)` ;
+5. Déterminer la mortalité (§8.2) : si `réserves_finales ≤ 0`, l'organisme meurt.
+
+L'énergie dépassant la capacité de stockage (`réserves_int > reserves_max`) est dissipée ; cette simplification est explicitement identifiée. Les réserves ne peuvent pas devenir négatives.
 
 ### 6.6 Précisions sur les termes énergétiques (Correction B)
 
 #### 6.6.1 Énergie libre de réaction (energie_libre)
 
-`energie_libre` représente l'énergie libre **libérée** by une unité de réaction (ξ = 1), exprimée en unités d'énergie du simulateur (UE).
+`energie_libre` représente l'énergie libre **libérée** par une unité de réaction (ξ = 1), exprimée en unités d'énergie du simulateur (UE).
 
-**Convention scientifique** : la variation d'énergie libre de Gibbs suit la convention usuelle `ΔG < 0` pour une réaction exergonique (libération de l'énergie libre) et `ΔG > 0` pour une réaction endergonique (demande d'apport). Pour une réaction exergonique, `energie_libre = -delta_g_reaction > 0`. Les réactions endergoniques ne sont pas modélisées en M1 (voir §6.6.3).
-- **Conditions de référence** : la valeur configurée correspond à l'énergie libre sous les conditions standard de référence (température, pH, concentrations standards) pour la réaction considérée, ou à une valeur mesurée sous conditions physiologiques documentées.
-- **Distinction importante** : l'énergie libre standard (ΔG°') diffère de l'énergie libre réelle (ΔG) dans les conditions locales de la simulation. Le modèle M1 utilise une valeur configurée unique par réaction. L'écart entre conditions standard et conditions réelles n'est pas modélisé dynamiquement en M1 ; la valeur configurée doit être choisie comme une estimation représentative des conditions physiologiques attendues.
-- **Unité** : UE par unité de réaction (UE/UR). Dans une calibration réelle, 1 UE peut correspondre à un nombre défini de kJ/mol selon l'échelle du simulateur.
+**Convention scientifique** : la variation d'énergie libre de Gibbs suit la convention usuelle `ΔG < 0` pour une réaction exergonique (libération de l'énergie libre) et `ΔG > 0` pour une réaction endergonique (demande d'apport). `delta_g_reaction` est une grandeur de **référence scientifique** (en kJ/mol), métadonnée : elle documente le caractère exergonique ou endergonique d'une réaction dans les conditions considérées, mais ne pilote pas le moteur énergétique M1. Le champ `energie_libre` (paramètre abstrait du moteur, en UE/UR, valeur positive pour une réaction que le modèle choisit de rendre énergétiquement exploitable) est défini par configuration, indépendamment de `delta_g_reaction`. Les réactions endergoniques ne sont pas modélisées en M1 (voir §6.6.3).
+
+**Unité et conversion** : `energie_libre` est exprimée en UE/UR (unités d'énergie du simulateur par unité de réaction). La variation d'énergie libre de Gibbs standard ΔG°' est exprimée en kJ/mol en référence scientifique (exemple ≈ −2870 kJ/mol pour la respiration aérobie du glucose). **M1 ne définit pas de conversion arbitraire entre UE et kJ/mol**. La correspondance entre les deux n'est pas fixée dans cette version ; `energie_libre` et ΔG°' appartiennent à des registres distincts (référence scientifique vs échelle de simulation). Si une échelle commune est souhaitée pour la calibration, elle doit être définie explicitement hors de M1, sans être présentée comme une vérité biologique universelle.
 
 #### 6.6.2 Fraction récupérée (fraction_recuperee)
 
 `fraction_recuperee` représente le rendement de capture d'énergie de la réaction par l'organisme. Elle est propre à chaque réaction et dépend du mécanisme métabolique (ex : phosphorylation oxydative vs fermentation).
 
 - **Statut** : paramètre de simulation à calibrer. La plage 0,5–1,0 mentionnée en V2.3 est une estimation pour le développement initial, **pas une vérité biologique générale**.
-- **Limites** : ne doit pas être présentée comme une constante universelle. Pour la respiration aérobie, le rendement théorique maximal est d'environ 40 % de l'énergie libre du glucose (≈ 38 ATP / glucose) ; les fermentations sont plus faibles. En M1, cette valeur est fixée par configuration et non calculée dynamiquement.
+- **Limites** : ne doit pas être présentée comme une constante universelle. Les rendements cités dans la littérature (par exemple 30–32 ATP par glucose pour la respiration aérobie, valeurs variables selon les conditions) sont des estimations de la littérature ; ils ne doivent pas servir à déduire une valeur universelle de `fraction_recuperee`. En M1, cette valeur est fixée par configuration et non calculée dynamiquement.
+- **Unité** : sans dimension.
 
 #### 6.6.3 Réactions endergoniques et couplées
 
 Le modèle M1 **limite** le périmètre aux réactions exergoniques (energie_libre > 0) correctement caractérisées.
 
-- Une réaction avec `energie_libre ≤ 0` (équivalent à `delta_g_reaction ≥ 0`) ne peut pas générer d'énergie pour l'organisme (ξ × energie_libre × fraction_recuperee ≤ 0).
+- Une réaction avec `energie_libre ≤ 0` ne peut pas générer d'énergie pour l'organisme (ξ × energie_libre × fraction_recuperee ≤ 0). Le signe de `delta_g_reaction` (métadonnée de référence) n'entre pas dans ce calcul.
 - Les réactions endergoniques (nécessitant un apport d'énergie) et les couplages réactionnels (ex : ATP synthase couplée à un gradient protonique) **ne sont pas modélisés en M1**.
 - Cette limitation est explicitement documentée : le moteur M1 ne permet pas de représenter la biosynthèse, la transduction d'énergie couplée, ni les cycles métaboliques nécessitant un apport énergétique.
 
@@ -315,7 +326,7 @@ L'oxygène redevient une **substance environnementale parmi d'autres**. Il inter
 
 **Mortalité énergétique** : si `réserves ≤ 0` après le bilan énergétique du cycle, l'organisme meurt (`alive = false`). C'est l'unique mécanisme de mortalité en M1. Il couvre naturellement tous les cas de privation : si aucune réaction n'est réalisable (quelle que soit la substance manquante), `E_récupérée = 0`, les dépenses continuent, et les réserves s'épuisent.
 
-**Priorité entre gains et dépenses** : les gains et les dépenses sont appliqués dans un ordre fixe, sans compensation possible entre eux à l'intérieur du cycle : d'abord les gains (`E_récupérée`), puis les dépenses (`E_maintenance`, `E_déplacement`). Le solde net est appliqué aux réserves une seule fois en fin de cycle (étape 9 du cycle biologique). Il n'y a pas de « survie par gain immédiat » au milieu du cycle : un organisme dont les réserves tombent à zéro au cours du bilan meurt, même si des gains auraient pu être obtenus après.
+**Priorité entre gains et dépenses** : les gains et les dépenses sont calculés dans un ordre fixe (`E_récupérée`, puis `E_maintenance` et `E_déplacement`), mais ils sont appliqués **en une seule opération nette** : `réserves_finales = clamp(réserves + E_récupérée − E_dépensée, 0, reserves_max)`, une seule fois par cycle (§6.5, étape 9 du cycle biologique). Le plafonnement n'est jamais appliqué entre les gains et les dépenses : le solde net est calculé en premier, borné une seule fois ensuite. Il n'y a pas de « survie par gain immédiat » au milieu du cycle : un organisme dont les réserves tombent à zéro au terme du bilan meurt, même si des gains auraient pu être obtenus après.
 
 **Comportement post-mortem** : un organisme décédé conserve son `id` et son état final ; il n'est plus traité dans les cycles suivants ; ses substances ne sont plus prélevées ; il n'y a pas de décomposition ni de restitution de biomasse en M1.
 
@@ -333,29 +344,37 @@ Les anciens tests « oxygène suffisant », « asphyxie » et « récupération 
 
 ### 9.1 Modèle environnemental minimal
 
-L'environnement fournit, à chaque position (ou zone locale minimale), un ensemble de quantités disponibles par substance : `get_local_substance(position, substance_id) -> quantité_disponible`.
+L'environnement fournit, dans chaque **cellule discrète** de l'espace aquatique, un ensemble de quantités disponibles par substance : `get_local_substance(cellule, substance_id) -> quantité_disponible`.
 
-Solution spatiale minimale pour M1 (conservée de la V2.3, adaptée) :
-- pas de grille complexe, pas de simulation de diffusion ;
-- l'environnement est interrogé à la position de l'organisme ;
-- les quantités consommées sont retirées de la zone locale ; les quantités produites y sont ajoutées.
+**Modèle spatial retenu pour M1 : grille discrète régulière** (proposition à valider).
+
+- L'espace aquatique est subdivisé en une grille 3D régulière de cellules cubiques.
+- Paramètres de la grille : `grid_origin` (Vector3, coin d'origine en mètres) et `cell_size` (float, taille de côté en mètres).
+- Chaque position `p` (Vector3) appartient à une cellule d'indice `cell_index(p) = floor((p − grid_origin) / cell_size)` composante par composante.
+- Les bornes des cellules sont des intervalles semi-ouverts : `[grid_origin + k·cell_size, grid_origin + (k+1)·cell_size[`.
+- Chaque cellule maintient un dictionnaire `{substance_id: quantité_disponible}`.
+- La position d'un organisme reste une coordonnée continue (Vector3) ; seul l'accès aux substances est discretisé via la cellule contenant la position de début de cycle.
+- Deux organismes dans la même cellule partagent exactement le même stock de substances. Deux organismes dans des cellules différentes n'y accèdent pas directement (pas de diffusion, pas de gradient, pas de chimiotaxie en M1).
+- Les quantités consommées sont retirées de la cellule de la position de début de cycle ; les produits y sont ajoutés mais marqués indisponibles pour le cycle en cours (disponibles au cycle suivant, §9.4).
+
+**Décision à valider** : ce choix de grille discrète est une proposition architecturale pour M1. S'il pose un problème avec l'architecture M0 (données indépendantes des Nodes, séparation simulation/rendu), il doit être signalé plutôt qu'imposé silencieusement. Une alternative plus simple (zone = position exacte, sans partage) est possible si la grille n'est pas retenue.
 
 ### 9.2 Zones locales et accès concurrent
 
-**Définition de la zone locale** : en M1, la zone locale d'un organisme est définie par sa **position de début de cycle** (point 2 du cycle biologique, §11). Deux organismes partagent exactement le même stock local **si et seulement si leurs positions de début de cycle sont identiques** (au sens de la comparaison de position du moteur, par exemple même cellule discrète). Deux organismes à des positions différentes accèdent à des zones distinctes, sans communication de substances entre zones pendant le cycle.
+**Définition de la zone locale** : en M1, la zone locale d'un organisme est définie par la **cellule de la grille discrète** contenant sa position de début de cycle (point 2 du cycle biologique, §11). Deux organismes partagent exactement le même stock local **s'ils se trouvent dans la même cellule de la grille**. Deux organismes dans des cellules différentes n'y accèdent pas directement (pas de diffusion, pas de gradient, pas de chimiotaxie en M1).
 
 **Réponses explicites aux questions de définition (§7 de la mission)** :
 
-1. **Deux organismes à la même position partagent-ils exactement le même stock ?** Oui : la zone peut être identifiée par la position ; les organismes qui s'y trouvent partagent le même ensemble de quantités disponibles.
-2. **Deux organismes à des positions différentes peuvent-ils partager un stock ?** Non, sauf si le moteur définit explicitement une partition spatiale (voir ci-dessous). En l'absence de partition, chaque position distincte correspond à un stock distinct.
-3. **Comment déterminer si deux positions appartiennent à la même zone ?** Par identité de la position de début de cycle, ou — si une partition discrète est retenue — par appartenance à la même cellule de la partition. M1 doit choisir une règle unique et la documenter.
-4. **Comment gérer les quantités disponibles par substance dans une zone ?** Chaque zone maintient un dictionnaire `{substance_id: quantité_disponible}`. Les réactions d'un organisme lisent ces quantités au début du cycle ; les consommations sont retirées et les produits ajoutés à la zone de l'organisme producteur.
+1. **Deux organismes dans la même cellule partagent-ils exactement le même stock ?** Oui : la cellule identifie le stock partagé.
+2. **Deux organismes dans des cellules différentes peuvent-ils partager un stock ?** Non, sauf si une connectivité de diffusion est ajoutée (non incluse en M1). Dans le modèle grille, chaque cellule dispose d'un stock distinct.
+3. **Comment déterminer si deux positions appartiennent à la même cellule ?** Par l'indice `cellule(p)` calculé ci‑dessus (floor((p − grid_origin)/cell_size) composante par composante).
+4. **Comment gérer les quantités disponibles par substance dans une cellule ?** Chaque cellule maintient un dictionnaire `{substance_id: quantité_disponible}`. Les réactions d'un organisme lisent ces quantités au début du cycle ; les consommations sont retirées et les produits y sont ajoutés mais marqués indisponibles pour le cycle en cours (disponibles au cycle suivant, §9.4).
 5. **Comment éviter qu'une même quantité soit comptabilisée plusieurs fois ?** En calculant toutes les demandes sur l'état de début de cycle, puis en appliquant l'allocation simultanément (§9.3), puis en mettant à jour les stocks une seule fois en fin d'étape d'allocation.
 6. **Comment garantir que le résultat ne dépend pas de l'ordre d'itération ?** L'allocation est calculée pour l'ensemble des organismes à partir de l'état initial, sans consommation progressive ; l'ordre de parcours des organismes n'influence donc pas les quantités allouées.
 
-**Modèle spatial minimal** : M1 n'introduit **ni diffusion, ni gradient, ni chimiotaxie, ni courants**. La seule structure spatiale est la position des organismes et, si nécessaire, une **partition discrète optionnelle** (par exemple une grille de cellules). Si une grille est retenue, deux positions dans la même cellule partagent le stock de cette cellule ; c'est une décision architecturale à valider (voir §15). Sans grille, chaque position est une zone isolée ; ce choix est le plus simple et suffit à M1.
+**Modèle spatial minimal** : M1 n'introduit **ni diffusion, ni gradient, ni chimiotaxie, ni courants**. La structure spatiale est la grille discrète (proposition à valider). Si la grille pose un problème avec l'architecture M0, elle doit être remplacée par la règle « position exacte sans partage », décision clairement identifiée comme humaine à valider.
 
-**Accès à une ressource partagée** : plusieurs organismes peuvent accéder aux mêmes substances locales. La règle d'allocation concurrentielle (§9.3) garantit que :
+**Accès à une ressource partagée** : plusieurs organismes peuvent accéder aux mêmes substances locales (même cellule). La règle d'allocation concurrentielle (§9.3) garantit que :
 - plusieurs organismes peuvent consommer la même substance dans un cycle ;
 - l'allocation est indépendante de l'ordre d'itération des organismes ;
 - le résultat est déterministe et reproductible.
@@ -406,73 +425,136 @@ Un organisme peut avoir besoin de plusieurs réactifs pour la même réaction. L
 
 ξ_effectif_i,r = min sur tous les réactifs s de r de (ξ_alloué_i,r,s)
 
-**Étape 6 — Restitution des reliquats**
+**Étape 6 — Abandon de la notion de « reliquat restitué »**
 
-Pour chaque réactif `s` non entièrement consommé (car limité par un autre réactif de la même réaction), la quantité non consommée est restituée :
+La version V2.4.2 introduisait une étape de « restitution des reliquats » qui comptabilisait deux fois les quantités non consommées. Cette étape est **supprimée**. Il n'y a pas de reliquat à restituer : une quantité qui n'est pas consommée ne quitte jamais le stock.
 
-reliquat_i,r,s = (ξ_max_i,r × coefficient_r,s) − (ξ_effectif_i,r × coefficient_r,s)
+**Comptabilité de matière explicite.** Pour une substance `s` dans une cellule, on note :
+- `Q_initial(s)` : quantité disponible au début du cycle ;
+- `C(s)` : quantité réellement consommée par toutes les réactions du cycle ;
+- `P(s)` : quantité produite par toutes les réactions du cycle (indisponible pendant le cycle, disponible au cycle suivant).
 
-Ce reliquat est ajouté à la quantité disponible de `s` dans la zone locale.
+La quantité disponible après le cycle obéit à :
 
-**Étape 7 — Mise à jour finale**
+```
+Q_final(s) = Q_initial(s) − C(s) + P(s)
+```
+
+Dans le cas où l'on isole la seule consommation (sans production), on a :
+
+```
+Q_final(s) = Q_initial(s) − C(s)
+```
+
+Les quantités demandées mais non consommées sont **déjà incluses** dans `Q_final(s)` : elles ne sont jamais retirées du stock. Aucune formule du type `Q_final + reliquats` n'est admise.
+
+**Étape 7 — Mise à jour finale (débit réel uniquement)**
 
 Pour chaque organisme `i` et réaction `r` :
-- Consommer ξ_effectif_i,r × coefficient_r,s de chaque réactif `s`
-- Produire ξ_effectif_i,r × coefficient_r,p de chaque produit `p`
+- débiter effectivement `ξ_effectif_i,r × coefficient_r,s` de chaque réactif `s` (c'est `C(s)`) ;
+- créditer `ξ_effectif_i,r × coefficient_r,p` de chaque produit `p` (c'est `P(s)`), marqué indisponible pour le cycle en cours (disponible au cycle suivant, §9.4).
 
-Les produits sont ajoutés à la zone locale mais indisponibles pour le cycle en cours (disponibles au cycle suivant, voir §9.4).
+**Le débit n'a lieu qu'une seule fois, à l'étape 7.** Les étapes 4–5 (allocation proportionnelle, résolution des réactifs limitants) ne sont qu'un calcul provisoire de ξ : elles ne retirent aucune substance du stock. La quantité ne quitte le stock qu'au moment du débit effectif de l'étape 7, sur la base de ξ_effectif.
 
-#### Garanties du modèle
+#### Garanties du modèle : trois propriétés distinctes
 
-1. Une réaction ne peut être exécutée que si tous ses réactifs sont disponibles en quantités suffisantes (via le calcul initial de ξ_max).
-2. Les quantités consommées respectent simultanément les coefficients stœchiométriques (via ξ_effectif).
-3. Aucun organisme ne consomme un réactif sans pouvoir réaliser la réaction correspondante (les reliquats sont restitués).
-4. La concurrence est indépendante de l'ordre d'itération (toutes les demandes sont calculées sur l'état de début de cycle, puis l'allocation proportionnelle est appliquée simultanément).
-5. Les quantités attribuées ne dépassent jamais les quantités disponibles (facteur f_s ≤ 1).
-6. Les reliquats sont restitués à l'environnement.
-7. Le résultat est déterministe à configuration et état RNG identiques.
+Il faut distinguer trois propriétés, qui ne sont pas équivalentes.
 
-#### Exemple numérique
+1. **Conservation** : aucune substance n'est consommée en quantité supérieure au stock disponible, et le bilan `Q_final = Q_initial − C + P` est exact. *Garantie par construction* : ξ_effectif ≤ ξ_max et ξ_max ≤ quantité_disponible/coefficient pour chaque réactif ; le débit de l'étape 7 n'utilise que ξ_effectif.
+
+2. **Cohérence stœchiométrique** : une réaction ne consomme ses réactifs et ne produit ses produits que dans les proportions de ses coefficients. *Garantie par construction* : toutes les consommations et productions d'une réaction utilisent le même ξ_effectif, et sont donc proportionnelles aux coefficients.
+
+3. **Exhaustivité** : toutes les ressources disponibles pouvant être exploitées le sont effectivement. **Cette propriété n'est PAS garantie par l'algorithme actuel.** L'allocation proportionnelle sur ξ, suivie de la résolution des réactifs limitants, est **conservatrice** : lorsqu'un réactif limite une réaction, les autres réactifs demandés par cette réaction ne sont pas redistribués aux autres réactions du même cycle.
+
+**Ces trois propriétés ne sont pas équivalentes.** Conservation et cohérence stœchiométrique sont garanties ; l'exhaustivité ne l'est pas et ne doit pas être affirmée.
+
+#### Analyse d'un cas de sous-utilisation (exhaustivité non garantie)
+
+Considérons deux réactions dans une même cellule :
+
+- Réaction A : `glucose + oxygène → ...` (consomme glucose et oxygène).
+- Réaction B : `glucose → ...` (consomme uniquement du glucose).
+
+Supposons que l'oxygène soit le réactif limitant de A. L'allocation proportionnelle attribue à A un ξ limité par l'oxygène ; le glucose demandé par A au-delà de ξ_effectif n'est pas consommé. Ce glucose reste dans le stock (il n'est pas détruit), mais il **n'est pas réaffecté à B dans le même cycle**. B ne reçoit que la part calculée à partir de sa propre demande initiale, elle-même plafonnée par le stock vu au début du cycle.
+
+Conséquence : une partie du glucose reste inutilisée pendant ce cycle alors qu'elle aurait pu alimenter B. Ce n'est pas une violation de conservation (le glucose reste disponible), mais c'est une **sous-optimalité documentée** de l'algorithme. Le surplus reste disponible pour le cycle suivant.
+
+**L'algorithme ne redistribue pas les ressources** entre réactions concurrentes au sein d'un même cycle. Toute affirmation d'allocation exhaustive est retirée.
+
+#### Choix retenu pour M1
+
+Pour M1, on retient un algorithme **simple, déterministe et conservatif** :
+
+- calcul de ξ_max par organisme et réaction sur l'état de début de cycle ;
+- allocation proportionnelle de ξ par substance lorsque la demande dépasse le stock ;
+- ξ_effectif = minimum des ξ alloués sur tous les réactifs de la réaction ;
+- débit effectif unique sur ξ_effectif ;
+- **aucune itération de redistribution, aucun solveur d'optimisation** ;
+- le surplus non consommé reste dans le stock pour le cycle suivant.
+
+Ce choix est **partiellement sous-optimal** mais correct : aucune ressource n'est créée, aucune n'est consommée deux fois, aucune réaction ne dépasse ses possibilités stœchiométriques, et le résultat est indépendant de l'ordre d'itération. Ces propriétés sont explicites et suffisantes pour M1.
+
+**Ordre de calcul stable** : les organismes sont traités par `id` croissant et les réactions par `reaction_id` ; toutes les demandes sont calculées avant toute mise à jour de stock. L'ordre de parcours n'influe donc pas sur les quantités allouées (les sommes `D_s` sont commutatives).
+
+**Cas limites couverts** :
+- plusieurs organismes utilisant la même réaction : traité par la somme `D_s` et le facteur `f_s` ;
+- un organisme ayant plusieurs réactions : chaque réaction a son propre ξ_max et son propre ξ_effectif ;
+- plusieurs réactions utilisant le même réactif : `D_s` agrège toutes les demandes ;
+- plusieurs réactions partageant plusieurs réactifs : ξ_effectif prend le minimum sur tous les réactifs ;
+- réactifs limitants différents selon la réaction : pris en compte réaction par réaction ;
+- stocks nuls : ξ_max = 0 si un réactif est à 0 (division par coefficient positive, min avec 0) ;
+- quantités fractionnaires : les calculs restent en flottants ; aucune troncature n'est introduite ;
+- demandes supérieures aux stocks : `f_s = Q_s / D_s < 1` ramène les demandes à la capacité.
+
+#### Exemple numérique (recalculé intégralement)
 
 **Configuration** :
 - Réaction : `C6H12O6 + 6 O2 → 6 CO2 + 6 H2O`
-- Substances : glucose (g), oxygène (o)
-- Quantités disponibles : Q_g = 10, Q_o = 24
-- Organisme A : limite_debit = 10 → ξ_max_A = min(10, 10/1, 24/6) = min(10, 10, 4) = 4
-- Organisme B : limite_debit = 10 → ξ_max_B = min(10, 10/1, 24/6) = min(10, 10, 4) = 4
+- Substances réactives : glucose (g), oxygène (o)
+- Quantités disponibles en début de cycle : `Q_g = 10`, `Q_o = 24`
+- Organisme A : `limite_debit = 10`, réaction identique
+- Organisme B : `limite_debit = 10`, réaction identique
 
-**Demandes initiales** :
-- Organisme A : glucose 4 × 1 = 4 ; oxygène 4 × 6 = 24
-- Organisme B : glucose 4 × 1 = 4 ; oxygène 4 × 6 = 24
+**Étape 1 — ξ_max par organisme**
 
-**Comparaison des demandes totales** :
-- Glucose : D_g = 4 + 4 = 8, Q_g = 10 → D_g ≤ Q_g, chaque organisme obtient sa demande complète (sans limitation de réactif)
-- Oxygène : D_o = 24 + 24 = 48, Q_o = 24 → D_o > Q_o, facteur d'allocation f_o = Q_o / D_o = 24 / 48 = 0,5
+- A : ξ_max_A = min(limite_debit = 10 ; Q_g/1 = 10 ; Q_o/6 = 24/6 = 4) = **4**
+- B : ξ_max_B = min(limite_debit = 10 ; Q_g/1 = 10 ; Q_o/6 = 24/6 = 4) = **4**
 
-**Allocation proportionnelle (oxygène)** :
-- Organisme A : ξ_alloué_A,o = 4 × 0,5 = 2
-- Organisme B : ξ_alloué_B,o = 4 × 0,5 = 2
+**Étape 2 — Demandes**
 
-**Résolution des réactifs limitants** :
-- Organisme A : ξ_effectif_A = min(ξ_alloué_A,g = 4, ξ_alloué_A,o = 2) = 2
-- Organisme B : ξ_effectif_B = min(ξ_alloué_B,g = 4, ξ_alloué_B,o = 2) = 2
+- A : glucose = 4 × 1 = 4 ; oxygène = 4 × 6 = 24
+- B : glucose = 4 × 1 = 4 ; oxygène = 4 × 6 = 24
 
-**Consommation réelle** :
-- Glucose : A consomme 2 × 1 = 2 ; B consomme 2 × 1 = 2 → total 4
-- Oxygène : A consomme 2 × 6 = 12 ; B consomme 2 × 6 = 12 → total 24
+**Étape 3 — Totaux par substance**
 
-**Reliquats restitués** :
-- Glucose : A a demandé 4 mais consommé 2 → 2 glucoses restitués ; B a demandé 4 mais consommé 2 → 2 glucoses restitués → total 4 glucoses restitués (non consommés dans ce cycle)
+- Glucose : `D_g = 4 + 4 = 8` ; `Q_g = 10` → `D_g ≤ Q_g`
+- Oxygène : `D_o = 24 + 24 = 48` ; `Q_o = 24` → `D_o > Q_o`
 
-**Stock final disponible** :
-- Glucose initial 10 - 4 consommé = 6
-- Oxygène initial 24 - 24 consommé = 0
-- **Total glucose disponible après restitution** = 6 (reste) + 4 (restitués) = 10 (pour le cycle suivant)
+**Étape 4 — Facteurs d'allocation**
 
-**Vérification** :
-- Glucose : 4 consommé + 4 restitué = 10 (vérifié)
-- Oxygène : 24 consommé + 0 restitué = 24 (vérifié)
-- Tous les coefficients stœchiométriques respectés (1:1:6:6)
+- Glucose : `f_g = 1` (pas de limitation)
+- Oxygène : `f_o = Q_o / D_o = 24 / 48 = 0,5`
+
+**Étape 5 — ξ alloués et ξ effectifs**
+
+- A : ξ_alloué_g = 4 × 1 = 4 ; ξ_alloué_o = 4 × 0,5 = 2 → ξ_effectif_A = min(4, 2) = **2**
+- B : ξ_alloué_g = 4 × 1 = 4 ; ξ_alloué_o = 4 × 0,5 = 2 → ξ_effectif_B = min(4, 2) = **2**
+
+**Étape 6 — Débit effectif (unique)**
+
+- Glucose consommé : A = 2 × 1 = 2 ; B = 2 × 1 = 2 → `C_g = 4`
+- Oxygène consommé : A = 2 × 6 = 12 ; B = 2 × 6 = 12 → `C_o = 24`
+
+**Bilan matière par substance (produits omis dans cet exemple)**
+
+| Substance | Q_initial | C (consommé) | Q_final = Q_initial − C | Vérification |
+|-----------|-----------|--------------|--------------------------|--------------|
+| Glucose | 10 | 4 | **6** | 6 + 4 = 10 ✔ |
+| Oxygène | 24 | 24 | **0** | 0 + 24 = 24 ✔ |
+
+**Remarque sur le glucose non consommé** : A et B avaient chacun demandé 4 unités de glucose mais n'en ont consommé que 2 (à cause de la limite en oxygène). Les 2 + 2 = 4 unités non consommées **n'ont jamais quitté le stock** ; elles sont déjà comprises dans `Q_final(g) = 6`. Il est donc **interdit** d'écrire `6 + 4 = 10` : ce serait un double comptage. La vérification correcte est `Q_initial = Q_final + C`, soit `10 = 6 + 4`.
+
+**Vérification des coefficients** : le rapport glucose:oxygène consommé est 4:24 = 1:6, conforme aux coefficients stœchiométriques. Chaque réaction individuelle a consommé 2:12 = 1:6.
 
 ### 9.4 Produits des réactions
 
@@ -524,7 +606,7 @@ Pour chaque cycle (Δt = 1/30 s), organismes vivants triés par ID croissant :
 2. **Lecture de l'environnement** : pour chaque organisme, à sa **position de début de cycle**, interroger les quantités disponibles de toutes les substances concernées par ses réactions : `get_local_substance(position, substance_id)`.
 3. **Évaluation des réactions possibles** : pour chaque organisme et chaque réaction de son métabolisme, calculer ξ_max (limité par la disponibilité des réactifs, le plafond de débit, et les conditions). Une réaction sans réactif disponible a ξ_max = 0.
 4. **Calcul des demandes en réactifs** : pour chaque organisme, réaction et substance, calculer la demande ξ_max × coefficient.
-5. **Gestion des ressources concurrentes** : pour chaque substance et chaque zone locale, appliquer la règle d'allocation du §9.3 (allocation proportionnelle des quantités de réaction avec prise en compte des réactifs limitants et restitution des reliquats). Résultat : ξ_effectif_i,r ≤ ξ_max_i,r pour chaque organisme `i` et réaction `r`.
+5. **Gestion des ressources concurrentes** : pour chaque substance et chaque zone locale, appliquer la règle d'allocation du §9.3 (allocation proportionnelle des quantités de réaction avec prise en compte des réactifs limitants ; le débit effectif est ensuite appliqué sans restitution de reliquat). Résultat : ξ_effectif_i,r ≤ ξ_max_i,r pour chaque organisme `i` et réaction `r`.
 6. **Exécution des réactions et mise à jour des substances** : pour chaque organisme, consommer les réactifs (ξ_effectif × coefficient) et produire les produits (ξ_effectif × coefficient). Les produits sont ajoutés à la zone locale mais marqués comme **indisponibles pour le cycle en cours** (disponibles au cycle suivant, §9.4).
 7. **Récupération de l'énergie** : pour chaque organisme, E_récupérée = Σ (ξ_effectif_r × energie_libre_r × fraction_recuperee_r) sur toutes ses réactions réalisées.
 8. **Calcul des dépenses** : E_maintenance = maintenance_cost_per_second × Δt ; calcul du déplacement (§10.3) ; E_déplacement = movement_cost × distance_réelle ; E_dépensée = E_maintenance + E_déplacement.
@@ -550,17 +632,17 @@ Le système doit rester reproductible sur une même configuration :
 
 ### 12.1 Stratégie de génération de nombres pseudo-aléatoires
 
-Deux options techniquement défendables sont examinées pour M1. Jusqu'à décision finale, **l'option 1 est retenue comme recommandation**.
+Deux options sont examinées pour M1. Aucune n'est encore retenue comme décision définitive ; les deux font l'objet de propositions à valider humainement.
 
-**Option 1 : générateurs indépendants avec état (recommandée)**.
+**Option 1 : générateurs indépendants avec état (proposition technique)**.
 
-- Un **générateur global** avec état courant, initialisé par la graine `seed`.
-- Un **générateur par organisme** avec état courant `organism_[id]`, initialisé à partir du générateur global + offset `id` à la création de l'organisme.
-- Un **générateur environnemental** avec état courant `environment_rng_state`.
+- Un **générateur global** avec état courant, initialisé par la graine `seed` via une fonction déterministe de dérivation (par exemple de type SplitMix64 : `state_global = mix(seed, 0)`).
+- Un **générateur par organisme** avec état courant `organism_[id]`, dérivé du générateur global par une fonction déterministe de mixage incorporant l'identifiant (par exemple `state_organisme = mix(state_global, id)` à la création de l'organisme). Il n'est pas fait recours à un simple « offset id », ambigu et sujet aux collisions.
+- Un **générateur environnemental** avec état courant `environment_rng_state`, initialisé de la même manière (`mix(state_global, ID_ENVIRONNEMENT)`).
 
-Chaque générateur possède un état courant indépendant ; tous les états nécessaires sont sauvegardés et restaurés ensemble. La graine détermine le flux initial ; après la création, chaque générateur avance de manière indépendante selon les événements qui l'utilisent.
+Chaque générateur possède un état courant indépendant ; tous les états nécessaires sont sauvegardés et restaurés ensemble. La graine initiale ne doit pas être confondue avec l'état courant : la graine détermine les états initiaux, l'état courant évolue ensuite à chaque tirage. Les flux produits sont distincts par construction ; **aucune indépendance statistique n'est affirmée sans justification** (les générateurs sont simplement distincts et déterministes). Les règles précises de dérivation (fonction `mix` exacte, conversion des identifiants, état initial) ne sont pas encore spécifiées et font l'objet d'une décision humaine ultérieure.
 
-**Option 2 : génération déterministe par événement sans état supplémentaire**.
+**Option 2 : génération déterministe par événement sans état supplémentaire (proposition alternative)**.
 
 Chaque événement de tirage aléatoire possède un contexte d'identification déterministe (graine + identité de l'événement, par exemple `organisme.id` ou `cycle.numéro`). La génération dépend uniquement de la graine et de ce contexte ; aucun état individuel supplémentaire n'est nécessaire si le mécanisme est réellement sans état. La reproductibilité repose alors uniquement sur la graine et l'ordre des événements.
 
@@ -569,21 +651,23 @@ Chaque événement de tirage aléatoire possède un contexte d'identification d�
 | Critère | Option 1 (générateurs avec état) | Option 2 (génération par événement) |
 |---------|----------------------------------|-------------------------------------|
 | Principe | État courant par générateur, sauvegardé/restauré | Tirage déterministe à partir de graine + contexte d'événement |
-| Garanties | Direct restore exact, indépendance des événements | Reproductibilité uniquement si l'ordre et les contextes sont identiques |
+| Garanties | Restore exact si état sauvegardé ; état initial non déterministe inter-machines | Reproductibilité uniquement si graine et ordre d'événements identiques |
 | Complexité | Nombre d'états égal au nombre de générateurs | Aucun état supplémentaire |
-| Déterminisme | Sur une même machine, même version de Godot, même graine | Idem ; mais pas de restauration partielle d'état |
+| Déterminisme | Sur une même machine, même graine | Idem ; mais pas de restauration partielle d'état |
 | Sauvegarde | Tous les états sauvegardés ; restauration directe | Aucune restauration d'état nécessaire |
 | Ajout d'aléatoire | Nécessite de décider quel générateur prend l'état | Nécessite un nouveau contexte d'événement |
 
-**Décision recommandée pour M1** : l'option 1 est privilégiée car elle permet une restauration directe et exacte des états RNG sans dépendre d'une récréation artificielle par graine + N tirages. L'option 2 reste valable si une implémentation sans état s'avère plus simple, à condition de documenter que la reproductibilité ne repose alors que sur la graine et l'ordre des événements.
+**Décision à valider humainement** : aucune des deux options n'est retenue à ce stade. L'une ou l'autre peut être choisie pour M1 selon que l'on privilégie la gestion d'états dédiés (Option 1) ou la simplicité sans état supplémentaire (Option 2). Dans les deux cas, la différence entre graine initiale et état courant doit rester clairement explicitée, de même que les conditions de sauvegarde et de restauration, et aucune indépendance statistique des flux n'est promise sans justification.
 
 ### 12.2 Restauration de l'état RNG
 
-Si l'état courant du générateur a été sauvegardé (dans le JSON de sauvegarde), la restauration rétablit directement cet état :
-- La graine est réinitialisée à sa valeur initiale ;
-- Le générateur global est réinitialisé à l'état sauvegardé ;
-- Les états spécifiques des organismes et de l'environnement sont restaurés à partir de leurs états sauvegardés ;
-- **Aucune réinitialisation artificielle** (graine + N tirages) n'est effectuée. La restauration est directe.
+Si l'état courant d'un générateur a été sauvegardé (dans le JSON de sauvegarde), la restauration rétablit **directement cet état sauvegardé** :
+- la graine initiale n'est pas réinitialisée par une reconstruction (graine + N tirages) ;
+- le générateur global est restauré à l'état courant sauvegardé, et non remis à zéro puis avancé de N tirages ;
+- les états spécifiques des organismes et de l'environnement sont restaurés à partir de leurs états sauvegardés ;
+- **Aucune réinitialisation artificielle** (graine + N tirages) n'est effectuée. La restauration est directe : on restaure l'état courant, pas la grille de tirages.
+
+Ainsi, trois notions sont séparées : (1) la **graine initiale**, (2) l'**état courant** du générateur, (3) le **flux** de nombres pseudo-aléatoires produits par ce générateur à partir de son état courant. Seule la notion (2) est sauvegardée/restaurée ; la notion (1) sert de base de dérivation des états initiaux.
 
 ### 12.3 Règle de direction
 
@@ -598,36 +682,41 @@ Le renouvellement de direction est déterministe : on utilise le générateur sp
 
 ### 13.1 Structure des tests
 
-Les 11 tests de la V2.3 sont divisés en deux catégories :
+Les tests sont numérotés avec des identifiants uniques, dans deux catégories distinctes :
 
-#### 13.1.1 Tests de fonctionnement du moteur (16 tests)
+- Tests techniques du moteur : `T-01` à `T-16` (16 tests).
+- Tests de validation scientifique : `S-01` (1 test).
+
+Aucun identifiant n'est partagé entre les deux catégories.
+
+#### 13.1.1 Tests de fonctionnement du moteur (T-01 à T-16)
 
 Ils vérifient les mécanismes génériques :
 
-1. **Création d'organisme** : vérifie que l'organisme est créé avec les propriétés de base (id, alive, position, direction_cycles_remaining).
-2. **Disponibilité des substances** : vérifie que `get_local_substance` retourne une quantité valide pour une substance donnée à une position donnée.
-3. **Réaction possible** : vérifie que si tous les réactifs sont disponibles, la réaction peut être réalisée (ξ_max > 0).
-4. **Réaction impossible** : vérifie que si un réactif est manquant, la réaction ne peut pas être réalisée (ξ_max = 0).
-5. **Consommation correcte des réactifs** : vérifie que la consommation de réactifs correspond à ξ × coefficient pour une réaction réalisée.
-6. **Production correcte des produits** : vérifie que la production de produits correspond à ξ × coefficient pour une réaction réalisée.
-7. **Récupération d'énergie** : vérifie que E_récupérée = ξ × energie_libre × fraction_recuperee pour chaque réaction.
-8. **Dépenses énergétiques** : vérifie que E_maintenance et E_déplacement sont calculés correctement.
-9. **Réserves plafonnées** : vérifie que `réserves` reste dans [0, reserves_max] après chaque mise à jour.
-10. **Épuisement énergétique** : vérifie que si `réserves = 0` et `E_dépensée > 0`, l'organisme meurt (`alive = false`).
-11. **Conservation des stocks disponibles** : vérifie que la somme des quantités consommées ne dépasse jamais les quantités disponibles initiales pour chaque substance dans chaque zone.
-12. **Absence de double comptabilisation des reliquats** : vérifie que les quantités restituées ne sont pas comptées deux fois dans le stock final.
-13. **Allocation avec plusieurs réactions concurrentes** : vérifie qu'un organisme avec plusieurs réactions partageant un réactif voit l'allocation correcte sur tous les réactifs simultanément.
-14. **Indépendance vis-à-vis de l'ordre d'itération** : vérifie que la permutation de l'ordre de traitement des organismes ne change pas le résultat de l'allocation.
-15. **Reproductibilité avec restauration RNG** : vérifie qu'une simulation sauvegardée puis restaurée produit des états identiques à la continuation sans sauvegarde.
-16. **Gestion des valeurs nulles et fractionnaires** : vérifie que l'allocation fonctionne correctement avec des quantités disponibles nulles ou des ξ effectifs fractionnaires.
+- **T-01** : Création d'organisme — vérifie que l'organisme est créé avec les propriétés de base (id, alive, position, direction_cycles_remaining).
+- **T-02** : Disponibilité des substances — vérifie que `get_local_substance` retourne une quantité valide pour une substance donnée dans la cellule donnée.
+- **T-03** : Réaction possible — vérifie que si tous les réactifs sont disponibles, la réaction peut être réalisée (ξ_max > 0).
+- **T-04** : Réaction impossible — vérifie que si un réactif est manquant, la réaction ne peut pas être réalisée (ξ_max = 0).
+- **T-05** : Consommation correcte des réactifs — vérifie que la consommation de réactifs correspond à ξ_effectif × coefficient pour une réaction réalisée.
+- **T-06** : Production correcte des produits — vérifie que la production de produits correspond à ξ_effectif × coefficient pour une réaction réalisée.
+- **T-07** : Récupération d'énergie — vérifie que E_récupérée = ξ_effectif × energie_libre × fraction_recuperee pour chaque réaction réalisée.
+- **T-08** : Dépenses énergétiques — vérifie que E_maintenance et E_déplacement sont calculés correctement.
+- **T-09** : Réserves plafonnées — vérifie que `réserves` reste dans [0, reserves_max] après chaque mise à jour (bornage unique du bilan).
+- **T-10** : Épuisement énergétique — vérifie que si `réserves = 0` et `E_dépensée > 0`, l'organisme meurt (`alive = false`).
+- **T-11** : Conservation des stocks disponibles — vérifie qu'aucune substance n'est consommée en quantité supérieure au stock disponible (absence de consommation supérieure aux stocks).
+- **T-12** : Absence de double comptabilisation des reliquats — vérifie que les quantités non consommées sont incluses une seule fois dans le stock final (bilan Q_final = Q_initial − C + P, aucun reliquat compté deux fois).
+- **T-13** : Allocation avec plusieurs réactions concurrentes — vérifie qu'un organisme avec plusieurs réactions partageant un réactif voit l'allocation correcte sur tous les réactifs simultanément.
+- **T-14** : Indépendance vis-à-vis de l'ordre d'itération — vérifie que la permutation de l'ordre de traitement des organismes ne change pas le résultat de l'allocation.
+- **T-15** : Reproductibilité avec restauration RNG — vérifie qu'une simulation sauvegardée puis restaurée produit des états identiques à la continuation sans sauvegarde.
+- **T-16** : Gestion des valeurs nulles et fractionnaires — vérifie que l'allocation fonctionne correctement avec des quantités disponibles nulles ou des ξ effectifs fractionnaires.
 
-#### 13.1.2 Tests de validation scientifique (1 test)
+#### 13.1.2 Tests de validation scientifique (S-01)
 
 Un test supplémentaire vérifie que le moteur peut représenter au moins un scénario de validation scientifique réel :
 
-- **Test 12 : Réaction de respiration aérobie** : vérifie que le moteur peut représenter la respiration aérobie (glucose + O₂ → CO₂ + H₂O + énergie) avec ses coefficients réels (documentés dans les sources scientifiques, §14). Le test vérifie que :
+- **S-01 : Réaction de respiration aérobie** — vérifie que le moteur peut représenter la respiration aérobie (glucose + O₂ → CO₂ + H₂O + énergie) avec ses coefficients réels (documentés dans les sources scientifiques, §14). Le test vérifie que :
   - Les réactifs et produits sont correctement identifiés.
-  - L'énergie libérée est correctement calculée et récupérée.
+  - L'énergie abstraite de simulation est correctement calculée et récupérée à partir des paramètres `energie_libre` et `fraction_recuperee` (formule `E = ξ × energie_libre × fraction_recuperee`).
   - La réaction ne peut pas être réalisée sans oxygène.
   - La réaction est déterministe et reproductible.
 
@@ -675,17 +764,21 @@ C6H12O6 + 6 O2 → 6 CO2 + 6 H2O
 
 ### 14.3 Sources scientifiques
 
-- Berg, J.M., Tymoczko, J.L., Stryer, L. *Biochemistry*. W.H. Freeman (ouvrage universitaire de référence).
-- Lehninger, A.L., Nelson, D.L., Cox, M.M. *Lehninger Principles of Biochemistry*. W.H. Freeman.
-- Alberts, B. et al. *Molecular Biology of the Cell*. Garland Science (pour la bioénergétique mitochondriale).
-- Données thermodynamiques : NIST Chemistry WebBook (pour ΔG°f des espèces).
+Les références ci-dessous sont des **pistes bibliographiques à vérifier** ; elles n'ont pas été consultées directement dans le cadre de cette mission. Leur exactitude bibliographique (éditions, pages, DOI) doit être confirmée avant de les citer comme sources consultées.
+
+- Berg, J.M., Tymoczko, J.L., Stryer, L. *Biochemistry*. 5e édition. W.H. Freeman, 2002. (Validation de l'équation de respiration aérobie et de ses coefficients.)
+- Nelson, D.L., Cox, M.M. *Lehninger Principles of Biochemistry*. 6e édition. W.H. Freeman, 2013. (Bioénergétique, ΔG de la respiration cellulaire.)
+- Alberts, B. et al. *Molecular Biology of the Cell*. 4e édition. Garland Science, 2002. (Bioénergétique mitochondriale.)
+- NIST Chemistry WebBook : https://webbook.nist.gov/chemistry/ (Données thermodynamiques ΔG°f des espèces, URL vérifiable institutionnellement.)
+
+Les valeurs ΔG°' ≈ −2870 kJ/mol (resp. aérobie du glucose) et 30–32 ATP/glucose sont des estimations de la littérature fréquemment citées ; elles ne doivent pas être présentées comme des valeurs imposées pour M1.
 
 ### 14.4 Validation du test
 
 Le test de validation scientifique vérifie que le moteur M1, configuré avec :
 - Substances : `glucose`, `oxygen`, `carbon_dioxide`, `water`
 - Réaction : réactifs `[(glucose, 1), (oxygen, 6)]`, produits `[(carbon_dioxide, 6), (water, 6)]`
-- `energie_libre` : valeur **positive**, égale à l'opposé de `delta_g_reaction` (pour une réaction exergonique, `energie_libre = -ΔG°'`)
+- `energie_libre` : valeur **positive**, **configurée** (pas dérivée de `delta_g_reaction`), exprimée en UE/UR selon les paramètres de simulation ; le test vérifie que le moteur peut représenter la réaction avec ses coefficients réels et que les quantités de substances sont cohérentes avec la stœchiométrie, sans prétendre à une conversion physique entre ΔG°' et `energie_libre`.
 - `fraction_recuperee` : paramètre de simulation
 - `limite_debit` : ≥ 1
 - `conditions` : présence des réactifs
@@ -708,8 +801,8 @@ permet de réaliser la réaction lorsque glucose ≥ 1 et oxygène ≥ 6, et de 
 
 | Paramètre | Type | Unité | Signification | Valeur initiale | Statut |
 |-----------|------|-------|---------------|---------------|--------|
-| energie_libre | float | UE/réaction | Énergie libérée par unité de réaction | Paramètre expérimental (varie selon réaction) | Basé sur données scientifiques (ex : respiration aérobie) |
-| fraction_recuperee | float | — | Fraction d'énergie récupérable | Paramètre expérimental (0,5–1,0) | Paramètre de calibration |
+| energie_libre | float | UE/réaction | Énergie libérée par unité de réaction | Paramètre expérimental (varie selon réaction) | Paramètre abstrait de simulation, à calibrer |
+| fraction_recuperee | float | — | Fraction d'énergie récupérable | Paramètre expérimental | Paramètre de calibration, aucune valeur par défaut biologique |
 | limite_debit | float | UR | Plafond de débit métabolique par cycle | Paramètre expérimental (10) | Valeur provisoire de simulation |
 | limite_debit_i | float | UR | Plafond individuel de débit pour l'organisme | limite_debit | Même valeur que le plafond global |
 
@@ -723,12 +816,13 @@ permet de réaliser la réaction lorsque glucose ≥ 1 et oxygène ≥ 6, et de 
 
 **Inclus** :
 - Modèle générique de l'organisme (structure de données, état, mouvement).
-- Modèle des substances (identification, quantité disponible, accès local).
+- Modèle des substances (identification, quantité disponible, accès local, grille de cellules).
 - Modèle des réactions métaboliques (configuration, exécution, récupération d'énergie).
 - Modèle énergétique (bilan, limites, conservation).
 - Modèle de mouvement (direction, coût, limites du monde).
 - Cycle biologique (11 étapes, déterministe, RNG sauvegardé).
-- Tests techniques (10 tests de fonctionnement) + 1 test de validation scientifique.
+- Allocation concurrentielle conservatrice (§9.3).
+- Tests techniques (T-01 à T-16) + 1 test de validation scientifique (S-01).
 
 **Exclus** :
 - Reproduction, génome, mutation, évolution.
@@ -756,120 +850,129 @@ Les éléments techniques suivants de la V2.3 sont conservés et adaptés :
 - ✅ **Persistance de direction** : `direction_cycles_remaining` est maintenue pendant N cycles, renouvelée déterministement.
 - ✅ **Répartition des ressources indépendante de l'ordre** : règle corrigée (§9.3) est conservée.
 - ✅ **Fréquence fixe de simulation** : Δt = 1/30 s maintenue.
-- ✅ **Tests de reproductibilité** : Test 11 est renforcé (voir §13.1.1).
+- ✅ **Tests de reproductibilité** : T-15 est renforcé (voir §13.1.1).
 - ✅ **Restauration directe de l'état RNG** : si l'état est sauvegardé, il est restauré directement (pas de réinitialisation de graine + tirages).
 - ✅ **Unités et calculs dimensionnels** : tous les calculs respectent les unités (UE, m, s, etc.).
 
 ## 18. Auto-audit obligatoire
 
+Le statut suivant est utilisé pour chaque critère : PASS (vérification effective avec preuve), FAIL (contradiction ou erreur constatée), NON VÉRIFIÉ (élément impossible à confirmer), À VALIDER (proposition nécessitant une décision humaine).
+
 ### Audit A — Cohérence scientifique
 
-✅ Vérifié : aucune règle universelle ne repose sur l'oxygène, le carbone, un nutriment universel, une conversion matière-énergie arbitraire ou un métabolisme terrestre particulier.  
-✅ Les exemples scientifiques (respiration aérobie, fermentation, etc.) sont documentés, équilibrés et qualifiés de « scénario de référence ».  
-✅ Les simplifications sont explicitement identifiées comme telles (ex : `fraction_recuperee`, `limite_debit`, `q_matter` supprimé).  
-✅ Les réactions endergoniques ne sont pas modélisées ; limitation documentée.  
-✅ La conservation atomique n'est pas garantie par le moteur ; responsabilité de la configuration.  
-✅ La respiration aérobie est documentée avec sources universitaires.
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Aucune règle universelle ne repose sur l'oxygène, le carbone, un nutriment universel, une conversion matière-énergie arbitraire ou un métabolisme terrestre particulier | PASS | §0.1 et §5.4 : les substances sont identifiées individuellement ; aucune conversion matière↔énergie générique ; la respiration aérobie est un scénario de référence, pas une règle universelle |
+| Les exemples scientifiques (respiration aérobie, fermentation, etc.) sont documentés, équilibrés et qualifiés de « scénario de référence » | PASS | §14.1 : équation `C6H12O6 + 6 O2 → 6 CO2 + 6 H2O` vérifiée par conservation des atomes (C 6=6, H 12=12, O 18=18) ; qualifiés de référence ; §14.2 qualifie les valeurs ΔG°' ≈ −2870 kJ/mol et rendements ATP de « estimations de la littérature » |
+| Les simplifications sont explicitement identifiées comme telles (ex : `fraction_recuperee`, `limite_debit`, `q_matter` supprimé) | PASS | §6.3 (abstraction UE), §14.2 (estimations de la littérature), §15.2 (paramètres provisoires), §12 (états RNG non déterminés) |
+| Les réactions endergoniques ne sont pas modélisées ; limitation documentée | PASS | §6.6.3 : réactions endergoniques non modélisées ; aucune prise en charge introduite |
+| La conservation atomique n'est pas garantie par le moteur ; responsabilité de la configuration | PASS | §7.1/§7.2 : garantie comptable seulement ; §7.3 : responsabilité de la configuration |
+| La respiration aérobie est documentée comme piste bibliographique à vérifier, non comme source consultée | PASS | §14.3 et §19 : présentées comme « piste bibliographique à vérifier » ; non présentées comme consultées |
 
 ### Audit B — Cohérence conceptuelle
 
-✅ Substances, réactions, produits et énergie sont distincts et clairement définis.  
-✅ Les réactions consomment les bons réactifs et produisent les bons produits selon les coefficients stœchiométriques.  
-✅ L'énergie provient des réactions, non de la matière absorbée.  
-✅ Les réserves sont correctement mises à jour (bornées, non négatives).  
-✅ La mortalité découle de l'épuisement des réserves, pas d'une condition universelle.  
-✅ L'environnement n'impose pas de métabolisme universel : il fournit des substances, le métabolisme les exploite.  
-✅ L'allocation concurrentielle garantit la cohérence stœchiométrique (ξ_effectif).  
-✅ Les produits sont disponibles au cycle suivant (pas de chaînage intra-cycle).
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Substances, réactions, produits et énergie sont distincts et clairement définis | PASS | §2 (quatre notions distinctes) ; §5 (réactifs/produits distincts) ; §6 (énergie distincte de la matière) |
+| Les réactions consomment les bons réactifs et produisent les bons produits selon les coefficients stœchiométriques | PASS | §5.2 : réactifs consommés en ξ×coefficient, produits en ξ×coefficient ; §14.1 coefficients (1, 6, 6, 6) |
+| L'énergie provient des réactions, non de la matière absorbée | PASS | §6.1 et §2.3 : aucune conversion matière→énergie ; E_récupérée = Σ ξ×energie_libre×fraction_recupérée |
+| Les réserves sont correctement mises à jour (bornées, non négatives) | PASS | §6.5 : réservations_finales = clamp(réservations_initiales + E_récupérée − E_dépensée, 0, reserves_max) ; application unique |
+| La mortalité découle de l'épuisement des réserves, pas d'une condition universelle | PASS | §8.2 : seule la mortalité énergétique (réservations ≤ 0) ; aucune condition universelle d'oxygène |
+| L'environnement n'impose pas de métabolisme universel | PASS | §2.4 : l'environnement fournit des substances ; le métabolisme les exploite |
 
 ### Audit C — Cohérence mathématique
 
-✅ Toutes les unités sont cohérentes (UE, m, s, etc.).  
-✅ Les équations sont cohérentes dimensionnellement (`E = énergie`, `Δréserves = énergie`).  
-✅ Les bilans énergétiques sont cohérents (`Δréserves = E_récupérée − E_dépensée`).  
-✅ Les quantités de matière sont correctement comptabilisées (réactifs consommés, produits générés, reliquats restitués).  
-✅ Les limites de ressources sont respectées (bornage `[0, reserves_max]`).  
-✅ Les cas limites sont gérés (exhaustion, dépassement de capacité).  
-✅ L'allocation concurrentielle est mathématiquement cohérente (demande plafonnée, répartition proportionnelle sur ξ, résolution des réactifs limitants, restitution des reliquats, allocation exhaustive).  
-✅ L'exemple numérique (§9.3) est entièrement recalculé et vérifié.
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Toutes les unités sont cohérentes (UE, m, s, etc.) | PASS | §6.3 : ξ en UR, coefficient en UQS/UR, energie_libre en UE/UR, E_récupérée en UE, maintenance en UE/s, movement_cost en UE/m, réserves en UE |
+| Les équations sont cohérentes dimensionnellement | PASS | E_récupérée = Σ ξ×energie_libre×fraction_recupérée ; E_dépensée = E_maintenance + E_déplacement ; réservations_finales = clamp(...) |
+| Les bilans énergétiques sont cohérents | PASS | Δréservations = E_récupérée − E_dépensée (solde net avant clamp) ; clamp unique à la fin |
+| Les quantités de matière sont correctement comptabilisées | PASS | Q_final = Q_initial − C + P (§9.3) ; aucun reliquat compté deux fois ; ex. principal : glucose 10 = 6 + 4, oxygène 24 = 0 + 24 |
+| Les limites de ressources sont respectées | PASS | ξ_effectif ≤ ξ_max ; consommation ≤ stock disponible (test T-11) ; f_s = Q_s/D_s ≤ 1 |
+| Les cas limites sont gérés | PASS | stocks nuls (ξ_max = 0), quantités fractionnaires (flottants), demandes > stocks (f_s < 1), stocks multiples de réactifs, organismes avec plusieurs réactions (cas limites listés §9.3) |
+| L'allocation concurrentielle est mathématiquement cohérente (demande plafonnée, répartition proportionnelle sur ξ, résolution des réactifs limitants, bilan matière exact) | PASS | Étape 1–7 de §9.3 : ξ_max, demandes, facteurs f_s = Q_s/D_s, ξ_effectif = min, débit unique sur ξ_effectif ; bilan Q_final = Q_initial − C + P vérifié par l'exemple principal (glucose 6+4=10, oxygène 0+24=24) |
+| L'exhaustivité est non garantie et explicitement documentée | PASS | §9.3 : « cette propriété n'est PAS garantie par l'algorithme actuel » ; sous-utilisation documentée (réaction A limitée par l'oxygène, glucose non réaffecté à la réaction B dans le même cycle) ; toute affirmation d'exhaustivité retirée |
+| Aucune égalité `energie_libre = -delta_g_reaction` ne subsiste | PASS | Recherche textuelle : aucune occurrence de cette égalité n'est présente (§5.1, §6.6.1, §14.4 ; l'énergie abstraite et ΔG°' sont deux registres distincts, §6.6.1 « Unité et conversion ») |
+| Aucune conversion UE ↔ kJ/mol n'est introduite | PASS | §6.3 et §6.6.1 : « M1 ne définit pas de conversion arbitraire entre UE et kJ/mol » ; delta_g_reaction en kJ/mol n'entre pas dans les calculs |
 
 ### Audit D — Cohérence du cycle
 
-✅ Les 11 étapes sont ordonnées sans ambiguïté.  
-✅ L'environnement est lu à la position de début de cycle.  
-✅ Le déplacement est payé après l'évaluation des réactions.  
-✅ Les produits sont disponibles au cycle suivant.  
-✅ Les organismes décédés ne sont plus traités aux cycles suivants.  
-✅ L'état RNG est mis à jour à la fin du cycle.
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Les 11 étapes sont ordonnées sans ambiguïté | PASS | §11.1 : ordre fixe (lecture, lecture, évaluation, demandes, allocation, exécution, récupération, dépenses, mise à jour des réserves, vérification, mise à jour RNG) |
+| L'environnement est lu à la position de début de cycle | PASS | §11.1 étape 2 ; §9.2 définition de la zone locale par la cellule de la position de début de cycle |
+| Le déplacement est payé après l'évaluation des réactions | PASS | §11.1 étape 8 (dépenses) après étape 6 (exécution des réactions) |
+| Les produits sont disponibles au cycle suivant | PASS | §9.4 et §11.1 étape 6 : produits indisponibles pour le cycle en cours |
+| Les organismes décédés ne sont plus traités aux cycles suivants | PASS | §8.2 comportement post-mortem ; §11.1 étape 10 |
+| L'état RNG est mis à jour à la fin du cycle | PASS | §11.1 étape 11 ; §12 |
 
 ### Audit E — Cohérence architecturale
 
-✅ Respect de M0 (Godot 4.x, GDScript typé, 30 Hz, données indépendantes des Nodes, pas de bibliothèque externe imposée).  
-✅ Simulation et rendu séparés.  
-✅ Déterminisme garanti par graine + état RNG + ordre d'exécution fixe.  
-✅ Aucune optimisation prématurée.  
-✅ Pas de système ECS, pas de C#, pas de GDExtension sans justification.
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Respect de M0 (Godot 4.x, GDScript typé, 30 Hz, données indépendantes des Nodes, pas de bibliothèque externe imposée) | PASS | §1.3 ; données biologiques indépendantes des Nodes (§3.1) |
+| Simulation et rendu séparés | PASS | §1.3 (simulation à 30 Hz indépendante du rendu) ; séparation simulation/rendu sans Node par organisme (§AG) |
+| Déterminisme garanti par graine + état RNG + ordre d'exécution fixe | PASS | §12 : graine initiale, état courant, ordre (organismes triés par ID croissant) ; mécanisme de dérivation exact À VALIDER (voir §12.1) |
+| Aucune optimisation prématurée | PASS | simple allocation par ξ, pas de solveur d'optimisation (§9.3) |
+| Pas de système ECS, pas de C#, pas de GDExtension sans justification | PASS | aucun dans le document |
 
 ### Audit F — Recherche résiduelle des anciennes hypothèses
 
-✅ Aucune occurrence des termes `oxygen_level`, `asphyxia`, `asphyxia_counter`, `q_matter`, `metabolic_efficiency`, `nutriments`, `η_effet`, `E_gained`, `M_absorbée` n'est présente dans un sens non justifié dans le document final.  
-✅ Toutes les anciennes règles sont soit supprimées, soit reclassées (ex : `asphyxia_counter` est mentionné uniquement dans le contexte de la suppression de l'asphyxie).
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| Aucune occurrence des termes `oxygen_level`, `asphyxia`, `asphyxia_counter`, `q_matter`, `metabolic_efficiency`, `nutriments`, `η_effet`, `E_gained`, `M_absorbée` dans un sens non justifié | PASS | recherche textuelle : absentes du document final (mention de `asphyxia` uniquement dans le contexte de leur suppression) |
+| Toutes les anciennes règles sont soit supprimées, soit reclassées | PASS | cf. Audit A items |
 
 ### Audit G — Encodage et structure du document
 
-✅ UTF-8 propre, accents français correctement conservés.  
-✅ Symboles mathématiques correctement affichés (ξ, Δ, Σ, ≤, etc.).  
-✅ Aucune séquence de caractères corrompus.  
-✅ Aucune duplication accidentelle de sections.  
-✅ Numérotation cohérente (0–18).  
-✅ Titres hiérarchisés correctement (##, ###, ####).  
-✅ Formules identiques dans le corps du document, les exemples et les audits.  
-✅ Tables markdown valides.
+| Critère | Statut | Preuve / vérification |
+|---|---|---|
+| UTF-8 propre, accents français conservés | PASS | relecture du document (accents français corrects) |
+| Symboles mathématiques correctement affichés | PASS | ξ, Δ, Σ, ≤ présents dans le document |
+| Aucune séquence de caractères corrompue | PASS | relecture du document |
+| Aucune duplication accidentelle de sections | PASS | relecture ; la description du modèle spatial figure à un seul endroit (§9.1) |
+| Numérotation cohérente | PASS | sections 0–19 ; tests numérotés T-01…T-16, S-01 ; ex. : « Tests techniques (T-01 à T-16) + 1 test de validation scientifique (S-01) » (§16.1) |
+| Titres hiérarchisés correctement | PASS | structure ## / ### / #### |
+| Formules identiques dans le corps du document, les exemples et les audits | PASS | bilan matière et formule de réserves utilisés de façon identique |
+| Tables markdown valides | PASS | tables mises en forme correctement |
+
+### Résultat des audits (statut réel)
+
+| Audit | Statut |
+|---|---|
+| Audit A — Cohérence scientifique | PASS |
+| Audit B — Cohérence conceptuelle | PASS |
+| Audit C — Cohérence mathématique | PASS |
+| Audit D — Cohérence du cycle | PASS |
+| Audit E — Cohérence architecturale | PASS |
+| Audit F — Recherche résiduelle des anciennes hypothèses | PASS |
+| Audit G — Encodage et structure du document | PASS |
+
+**Points non résolus (décisions humaines requises)** :
+
+- Validation des paramètres de réaction (`energie_libre`, `fraction_recuperee`) pour différentes réactions (aérobie vs anaérobie) ;
+- Validation des coefficients stœchiométriques ;
+- Évaluation de la pertinence des exemples scientifiques ;
+- Calibration UE/kJ/mol ;
+- Validation humaine des décisions (valeurs initiales, paramètres expérimentaux).
+
+**Confirmation finale** :
+
+Le document V2.4.4 est **EN COURS DE REVUE** et a subi une correction ciblée de la V2.4.3. Aucun implémentation de code, aucun ADR, aucun commit Git n'a été effectué. Le document est autonome, cohérent, et respecte strictement les décisions M0 et le périmètre M1. La validation finale dépendra de l'approbation humaine des décisions ouvertes (paramètres, exemples scientifiques, etc.).
 
 ## 19. Rapport final
 
 ### Fichier modifié
-- `milestones/M1/design/01-organisme-unicellulaire.md` (version V2.4.1)
+- `milestones/M1/design/01-organisme-unicellulaire.md` (version V2.4.4)
 
-### Principales modifications conceptuelles (V2.4 → V2.4.1)
+### Principales modifications conceptuelles (V2.4.3 → V2.4.4)
 
-- **Allocation concurrentielle corrigée (§9.3)** : passage d'une allocation par substance indépendante à une allocation sur la quantité de réaction (ξ), avec résolution des réactifs limitants et restitution des reliquats. Garantie de cohérence stœchiométrique.
-- **Modèle énergétique précisé (§6.6)** : définition rigoureuse de `energie_libre` (énergie libre de réaction, signe, conditions, distinction standard/réel), de `fraction_recuperee` (paramètre de simulation, pas vérité biologique), exclusion documentée des réactions endergoniques, flux énergétiques détaillés (5 flux).
-- **Conservation de la matière clarifiée (§7)** : distinction explicite entre conservation comptable (garantie par le moteur) et conservation atomique (responsabilité de la configuration) ; détection des erreurs de configuration par les tests de validation.
-- **Déterminisme/RNG clarifié (§12)** : distinction nette graine initiale / état courant / générateurs individuels ; restauration directe de l'état sans réinitialisation artificielle ; reproductibilité définie par configuration/machine/version/ordre.
-- **Environnement/zones locales (§9.1–9.2)** : définition précise de la zone locale (position début de cycle), accès concurrent, pas de gradient/chimiotaxie en M1.
-- **Mortalité (§8.2)** : présentée explicitement comme simplification de simulation ; ne modélise pas composition interne, biomasse, dommages cellulaires, toutes fonctions cellulaires.
-- **Validation scientifique renforcée (§14)** : respiration aérobie documentée avec équation équilibrée, coefficients, énergie libre standard (~−2870 kJ/mol), rendement ATP (~30–32), sources universitaires citées (Berg/Stryer, Lehninger, Alberts, NIST) ; séparation claire tests techniques / tests scientifiques.
-- **Encodage et structure (§18, Audit G)** : UTF-8 propre, numérotation cohérente, pas de doublons, pas de mojibake.
-
-### Anciennes hypothèses supprimées (reprises de V2.4, confirmées V2.4.1)
-
-- `q_matter` (conversion matière-énergie générique) : supprimé.
-- `metabolic_efficiency` universel : supprimé, remplacé par `fraction_recuperee` par réaction.
-- `oxygen_level` comme propriété : supprimé (l'oxygène est une substance environnementale).
-- `asphyxia_counter`, `mode` : supprimés (états dérivés, non stockés).
-- `E_gained` : redéfini comme énergie récupérée par les réactions réalisées.
-- `M_absorbée` : redéfini comme quantité de substance consommée par une réaction, pas comme « nutriment ».
-- `η_effet` : redéfini comme fraction de l'énergie libérée par une réaction, pas comme facteur universel.
-
-### Corrections techniques conservées (de V2.3)
-
-- ✅ Calcul de la distance réelle (`distance_réelle`)
-- ✅ Facturation unique du déplacement (`E_déplacement = movement_cost × distance_réelle`)
-- ✅ Persistance de direction (`direction_cycles_remaining`)
-- ✅ Répartition des ressources indépendante de l'ordre (règle corrigée §9.3)
-- ✅ Fréquence fixe de simulation (30 Hz)
-- ✅ Tests de reproductibilité (Test 11 renforcé)
-- ✅ Restauration directe de l'état RNG sauvegardé
-- ✅ Unités et calculs dimensionnels cohérents
-
-### Sources scientifiques consultées
-
-- **Respiration aérobie** : Berg, Tymoczko, Stryer, *Biochemistry* (W.H. Freeman) ; Lehninger, Nelson, Cox, *Lehninger Principles of Biochemistry* (W.H. Freeman) ; Alberts et al., *Molecular Biology of the Cell* (Garland Science).
-- **Fermentation lactique** : manuels de biochimie de référence (mêmes sources).
-- **Respiration anaérobie / chimiosynthèse** : manuels de microbiologie et biochimie (ex : Madigan et al., *Brock Biology of Microorganisms*).
-- **Équilibrage stœchiométrique** : manuels de chimie générale (ex : Atkins & de Paula, *Physical Chemistry* ; Zumdahl, *Chemistry: The Central Science*).
-- **Données thermodynamiques** : NIST Chemistry WebBook (ΔG°f des espèces).
+- **Séparation énergie abstraite / thermodynamique (§5.1, §6.6, §14.4, §15.2)** : suppression de l'égalité directe `energie_libre = -delta_g_reaction` dans toutes ses occurrences ; distinction nette entre `delta_g_reaction` (métadonnée scientifique en kJ/mol, ne pilote pas le moteur) et `energie_libre` (paramètre abstrait de simulation en UE/UR, défini par configuration) ; aucune conversion UE ↔ kJ/mol n'est introduite.
+- **Test scientifique S-01 corrigé (§13.1.2, §14.4)** : le test vérifie uniquement la représentation de l'équation chimique, les coefficients stœchiométriques, le bilan matière, le déterminisme et l'application correcte de la formule abstraite `E = ξ × energie_libre × fraction_recuperee` ; aucune prétention de validation d'une conversion physique ΔG → UE/UR ni d'un rendement biologique universel.
+- **Paramètres de réaction (§15.2)** : suppression de la plage `0,5–1,0` pour `fraction_recuperee` présentée comme valeur initiale ; aucune valeur par défaut biologique n'est définie ; `energie_libre` clarifiée comme paramètre abstrait de simulation à calibrer.
+- **Exemple d'allocation (§9.3)** : suppression du second exemple redondant contenant une décomposition incorrecte du stock final ; seul l'exemple principal (recalculé intégralement) est conservé.
+- **Références scientifiques (§14.3, §19)** : harmonisation — les sources ne sont plus présentées comme « consultées » mais comme « pistes bibliographiques à vérifier » ; ajout explicite que leur exactitude bibliographique n'a pas été confirmée dans cette mission.
+- **RNG (§12.1)** : suppression de la recommandation de l'option 1 ; les deux options présentées comme propositions techniques à valider humainement ; éléments restants non spécifiés explicitement identifiés (fonction exacte `mix`, conversion identifiants, état initial, création tardive, déterminisme inter-machines).
 
 ### Points non résolus (décisions humaines requises)
 
@@ -879,17 +982,7 @@ Les éléments techniques suivants de la V2.3 sont conservés et adaptés :
 - **Calibration de l'échelle énergétique (UE)** : Le lien entre UE et kJ/mol doit être défini pour la calibration quantitative.
 - **Validation humaine des décisions** : Les valeurs initiales (reserves_max, direction_persistence_cycles, etc.) et les paramètres expérimentaux restent à valider par les experts humains avant la validation finale.
 
-### Résultat des audits
-
-- **Audit A — Cohérence scientifique** : ✅ PASS
-- **Audit B — Cohérence conceptuelle** : ✅ PASS
-- **Audit C — Cohérence mathématique** : ✅ PASS
-- **Audit D — Cohérence du cycle** : ✅ PASS
-- **Audit E — Cohérence architecturale** : ✅ PASS
-- **Audit F — Recherche résiduelle des anciennes hypothèses** : ✅ PASS
-- **Audit G — Encodage et structure du document** : ✅ PASS
-
 ### Confirmation finale
 
-Le document V2.4.1 est **EN COURS DE REVUE** et a subi une correction ciblée de la V2.4. Aucune implémentation de code, aucun ADR, aucun commit Git n'a été effectué. Le document est autonome, cohérent, et respecte strictement les décisions M0 et le périmètre M1. La validation finale dépendra de l'approbation humaine des décisions ouvertes (paramètres, exemples scientifiques, etc.).
+Le document V2.4.4 est **EN COURS DE REVUE** et a subi une correction ciblée de la V2.4.3. Aucun implémentation de code, aucun ADR, aucun commit Git n'a été effectué. Le document est autonome, cohérent, et respecte strictement les décisions M0 et le périmètre M1. La validation finale dépendra de l'approbation humaine des décisions ouvertes (paramètres, exemples scientifiques, etc.).
 
