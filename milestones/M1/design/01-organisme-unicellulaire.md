@@ -150,7 +150,6 @@ En M1, chaque substance présente dans l'environnement dispose d'une **quantité
 L'organisme accède aux substances dans la **cellule environnementale** qui contient sa position de début de cycle. L'accès se fait via `get_local_substance(cellule, substance_id) -> quantité_disponible`. Il n'y a pas d'inventaire interne de substances en M1 (les réserves sont uniquement énergétiques) : les substances sont consommées depuis l'environnement et les produits sont rejetés dans l'environnement au cours du même cycle. Le modèle spatial est détaillé en §9.1–9.2.
 
 ## 5. Modèle des réactions métaboliques
-
 ### 5.1 Abstraction fonctionnelle
 
 Une réaction métabolique est représentée par une structure conceptuelle (nom provisoire : `MetabolicReaction`, à valider). Le niveau minimal retenu pour M1 :
@@ -160,11 +159,21 @@ Une réaction métabolique est représentée par une structure conceptuelle (nom
 | `reaction_id` | identifiant | Identifiant unique de la réaction dans la configuration. |
 | `réactifs` | liste `(substance_id, coefficient)` | Substances consommées et leurs coefficients stœchiométriques. |
 | `produits` | liste `(substance_id, coefficient)` | Substances produites et leurs coefficients stœchiométriques. |
-| `delta_g_reaction` | float | Variation d'énergie libre de Gibbs par unité de réaction, **convention scientifique usuelle** : `delta_g_reaction < 0` pour une réaction exergonique, `> 0` pour une réaction endergonique. Champ de référence optionnel. |
-| `energie_libre` | float | Énergie libre **libérée** par unité de réaction, exprimée **positivement** : pour une réaction exergonique, `energie_libre` est exprimée en UE/UR et a une valeur positive ; pour une réaction exergonique, elle est définie comme l'opposé de la variation d'énergie libre de Gibbs standard, mais ne doit pas être calculée directement à partir de `delta_g_reaction` sans conversion explicite hors du champ d'application de M1. |
-| `fraction_recuperee` | float (0–1) | Fraction de l'énergie libérée effectivement captée par l'organisme (le reste est dissipé). Paramètre de la réaction, pas un rendement universel. |
-| `conditions` | liste de conditions | Conditions de fonctionnement (voir §5.3). Une réaction sans conditions fonctionne partout. |
+| `delta_g_reaction` | float optionnel | Variation d'énergie libre de Gibbs par unité de réaction, exprimée en kJ/mol. Référence scientifique facultative, non utilisée directement par le moteur M1. |
+| `energie_libre` | float | Énergie abstraite de simulation associée à une unité de réaction, exprimée positivement en UE/UR pour les réactions exergoniques configurées en M1. |
+| `fraction_recuperee` | float (0–1) | Fraction de l'énergie abstraite de simulation effectivement récupérée par l'organisme. Paramètre de simulation, pas rendement biologique universel. |
+| `conditions` | liste de conditions | Conditions de fonctionnement (voir §5.3). Une réaction sans condition supplémentaire fonctionne dès lors que ses réactifs sont disponibles. |
 | `limite_debit` | float | Quantité maximale de réaction réalisable par cycle (plafond de débit métabolique). |
+
+**Distinction fondamentale entre `delta_g_reaction` et `energie_libre` :**
+
+- `delta_g_reaction` est une donnée thermodynamique de référence, exprimée en kJ/mol.
+- `energie_libre` est un paramètre abstrait propre au simulateur, exprimé en UE/UR.
+- Ces deux grandeurs appartiennent à des systèmes d'unités différents.
+- Aucune égalité ni conversion directe entre elles n'est définie en M1.
+- La valeur de `energie_libre` doit être choisie et documentée comme paramètre de simulation. Elle ne peut pas être présentée comme une valeur physique déduite automatiquement de ΔG.
+
+En M1, seules les réactions configurées comme exergoniques et auxquelles une valeur positive d'`energie_libre` a été attribuée peuvent fournir de l'énergie aux réserves.
 
 ### 5.2 Quantité de réaction réalisée
 
@@ -173,10 +182,9 @@ Pendant un cycle, pour un organisme et une réaction donnée :
 - la **quantité de réaction réalisée** ξ (extent of reaction) est le nombre d'unités de réaction effectuées ;
 - les réactifs consommés sont ξ × coefficient pour chaque réactif ;
 - les produits générés sont ξ × coefficient pour chaque produit ;
-- **l'énergie libre libérée** par la réaction est `energie_libre × ξ` (quantité positive pour une réaction exergonique) ;
-- **l'énergie récupérée** (ajoutée aux réserves) est `E_récupérée = ξ × energie_libre × fraction_recuperee` ;
-- **l'énergie dissipée** par la réaction est `ξ × energie_libre × (1 − fraction_recuperee)` et n'est pas stockée.
-
+- **L'énergie abstraite associée** à la réaction est `energie_libre × ξ` (UE).
+- **L'énergie récupérée** (ajoutée aux réserves) est `E_récupérée = ξ × energie_libre × fraction_recuperee`.
+- **L'énergie dissipée** par la réaction est `E_dissipée = ξ × energie_libre × (1 − fraction_recuperee)` et n'est pas stockée.
 
 ξ est limité par :
 1. la disponibilité locale des réactifs : ξ ≤ min(quantité_disponible_r / coefficient_r) pour tous les réactifs ;
@@ -246,29 +254,61 @@ L'énergie dépassant la capacité de stockage (`réserves_int > reserves_max`) 
 
 ### 6.6 Précisions sur les termes énergétiques (Correction B)
 
-#### 6.6.1 Énergie libre de réaction (energie_libre)
+#### 6.6.1 Énergie abstraite de simulation (`energie_libre`)
 
-`energie_libre` représente l'énergie libre **libérée** par une unité de réaction (ξ = 1), exprimée en unités d'énergie du simulateur (UE).
+`energie_libre` représente l'énergie abstraite associée à une unité de réaction (ξ = 1), exprimée en unités d'énergie du simulateur par unité de réaction (UE/UR).
 
-**Convention scientifique** : la variation d'énergie libre de Gibbs suit la convention usuelle `ΔG < 0` pour une réaction exergonique (libération de l'énergie libre) et `ΔG > 0` pour une réaction endergonique (demande d'apport). `delta_g_reaction` est une grandeur de **référence scientifique** (en kJ/mol), métadonnée : elle documente le caractère exergonique ou endergonique d'une réaction dans les conditions considérées, mais ne pilote pas le moteur énergétique M1. Le champ `energie_libre` (paramètre abstrait du moteur, en UE/UR, valeur positive pour une réaction que le modèle choisit de rendre énergétiquement exploitable) est défini par configuration, indépendamment de `delta_g_reaction`. Les réactions endergoniques ne sont pas modélisées en M1 (voir §6.6.3).
+Cette grandeur sert exclusivement aux calculs énergétiques internes du simulateur M1.
 
-**Unité et conversion** : `energie_libre` est exprimée en UE/UR (unités d'énergie du simulateur par unité de réaction). La variation d'énergie libre de Gibbs standard ΔG°' est exprimée en kJ/mol en référence scientifique (exemple ≈ −2870 kJ/mol pour la respiration aérobie du glucose). **M1 ne définit pas de conversion arbitraire entre UE et kJ/mol**. La correspondance entre les deux n'est pas fixée dans cette version ; `energie_libre` et ΔG°' appartiennent à des registres distincts (référence scientifique vs échelle de simulation). Si une échelle commune est souhaitée pour la calibration, elle doit être définie explicitement hors de M1, sans être présentée comme une vérité biologique universelle.
+Pour les réactions configurées comme exergoniques :
+- `energie_libre` doit être strictement positive ;
+- l'énergie associée à une réaction réalisée est `ξ × energie_libre` ;
+- l'énergie effectivement récupérée est calculée en appliquant `fraction_recuperee`.
 
-#### 6.6.2 Fraction récupérée (fraction_recuperee)
+**Relation avec la thermodynamique réelle :**
 
-`fraction_recuperee` représente le rendement de capture d'énergie de la réaction par l'organisme. Elle est propre à chaque réaction et dépend du mécanisme métabolique (ex : phosphorylation oxydative vs fermentation).
+La variation d'énergie libre de Gibbs `delta_g_reaction` est une grandeur scientifique exprimée en kJ/mol. Sa convention de signe est :
+- ΔG < 0 : réaction exergonique ;
+- ΔG > 0 : réaction endergonique.
 
-- **Statut** : paramètre de simulation à calibrer. La plage 0,5–1,0 mentionnée en V2.3 est une estimation pour le développement initial, **pas une vérité biologique générale**.
-- **Limites** : ne doit pas être présentée comme une constante universelle. Les rendements cités dans la littérature (par exemple 30–32 ATP par glucose pour la respiration aérobie, valeurs variables selon les conditions) sont des estimations de la littérature ; ils ne doivent pas servir à déduire une valeur universelle de `fraction_recuperee`. En M1, cette valeur est fixée par configuration et non calculée dynamiquement.
+Cette information peut être conservée dans la configuration comme référence scientifique lorsqu'elle est connue et documentée.
+
+Cependant, M1 ne définit aucune conversion entre kJ/mol et UE/UR. Par conséquent :
+
+- `energie_libre` n'est jamais calculée directement à partir de `delta_g_reaction` ;
+- aucune égalité du type `energie_libre = -delta_g_reaction` n'est autorisée ;
+- la valeur abstraite en UE/UR est un paramètre de simulation distinct ;
+- une éventuelle calibration reliant les deux grandeurs nécessitera une décision ultérieure, une échelle définie et une justification explicite.
+
+Une valeur abstraite choisie pour les besoins d'un scénario de simulation ne doit jamais être présentée comme une mesure biologique ou thermodynamique réelle.
+
+#### 6.6.2 Fraction récupérée (`fraction_recuperee`)
+
+`fraction_recuperee` représente la fraction de l'énergie abstraite associée à la réaction qui est effectivement récupérée et stockée par l'organisme.
+
+- **Statut** : paramètre de simulation à calibrer.
+- **Domaine autorisé** : 0 ≤ `fraction_recuperee` ≤ 1.
 - **Unité** : sans dimension.
+- **Portée** : valeur définie par réaction dans la configuration.
+- **Limite scientifique** : ce paramètre ne constitue pas un rendement biologique universel.
+
+Les rendements cités dans la littérature, notamment les estimations d'ATP produites par glucose lors de la respiration aérobie, ne permettent pas à eux seuls de déterminer une valeur universelle de `fraction_recuperee`.
+
+En M1, cette fraction est fixée par configuration. Elle n'est pas calculée dynamiquement.
+
+Aucune valeur par défaut biologique n'est définie dans cette version. Toute valeur numérique utilisée dans un scénario ou un test doit être explicitement identifiée comme paramètre de simulation et justifiée dans le contexte du test.
 
 #### 6.6.3 Réactions endergoniques et couplées
 
-Le modèle M1 **limite** le périmètre aux réactions exergoniques (energie_libre > 0) correctement caractérisées.
+Le modèle M1 limite son périmètre aux réactions configurées comme exergoniques et disposant d'une valeur positive d'`energie_libre`.
 
-- Une réaction avec `energie_libre ≤ 0` ne peut pas générer d'énergie pour l'organisme (ξ × energie_libre × fraction_recuperee ≤ 0). Le signe de `delta_g_reaction` (métadonnée de référence) n'entre pas dans ce calcul.
-- Les réactions endergoniques (nécessitant un apport d'énergie) et les couplages réactionnels (ex : ATP synthase couplée à un gradient protonique) **ne sont pas modélisés en M1**.
-- Cette limitation est explicitement documentée : le moteur M1 ne permet pas de représenter la biosynthèse, la transduction d'énergie couplée, ni les cycles métaboliques nécessitant un apport énergétique.
+Les réactions endergoniques, qui nécessitent un apport d'énergie, ne sont pas modélisées en M1.
+
+Les couplages réactionnels (par exemple une réaction endergonique rendue possible par le couplage à une réaction exergonique ou à un gradient électrochimique) ne sont pas non plus représentés.
+
+Cette limitation est une simplification explicite du périmètre M1. Elle ne constitue pas une règle universelle du moteur biologique à long terme.
+
+Le moteur devra pouvoir évoluer ultérieurement vers des réactions couplées et des flux énergétiques plus complets, sans que cette extension soit exigée pour le premier prototype.
 
 #### 6.6.4 Flux énergétiques détaillés
 
@@ -712,13 +752,25 @@ Ils vérifient les mécanismes génériques :
 
 #### 13.1.2 Tests de validation scientifique (S-01)
 
-Un test supplémentaire vérifie que le moteur peut représenter au moins un scénario de validation scientifique réel :
+Un test supplémentaire vérifie que le moteur peut représenter un scénario de validation scientifique terrestre documenté.
 
-- **S-01 : Réaction de respiration aérobie** — vérifie que le moteur peut représenter la respiration aérobie (glucose + O₂ → CO₂ + H₂O + énergie) avec ses coefficients réels (documentés dans les sources scientifiques, §14). Le test vérifie que :
-  - Les réactifs et produits sont correctement identifiés.
-  - L'énergie abstraite de simulation est correctement calculée et récupérée à partir des paramètres `energie_libre` et `fraction_recuperee` (formule `E = ξ × energie_libre × fraction_recuperee`).
-  - La réaction ne peut pas être réalisée sans oxygène.
-  - La réaction est déterministe et reproductible.
+- **S-01 : Réaction de respiration aérobie du glucose** — vérifie que la configuration du moteur représente correctement la réaction de référence :
+  `C6H12O6 + 6 O2 → 6 CO2 + 6 H2O`.
+
+Le test vérifie :
+
+- l'identification correcte des réactifs et des produits ;
+- les coefficients stœchiométriques de l'équation équilibrée ;
+- les quantités de réactifs consommées et de produits générées ;
+- le respect du bilan matière comptable ;
+- l'impossibilité de réaliser la réaction lorsque l'un des réactifs requis est absent ;
+- le calcul de l'énergie récupérée à partir des paramètres abstraits de simulation :
+  `E_récupérée = ξ × energie_libre × fraction_recuperee` ;
+- le déterminisme et la reproductibilité du résultat.
+
+Le test ne prétend pas convertir ΔG°' en unités d'énergie du simulateur. Il ne valide pas non plus quantitativement le rendement bioénergétique réel de la respiration cellulaire.
+
+La référence thermodynamique ΔG°' peut être conservée comme donnée scientifique documentaire, sans intervenir dans le calcul énergétique du moteur.
 
 ### 13.2 Critères de validation scientifique
 
@@ -776,14 +828,26 @@ Les valeurs ΔG°' ≈ −2870 kJ/mol (resp. aérobie du glucose) et 30–32 ATP
 ### 14.4 Validation du test
 
 Le test de validation scientifique vérifie que le moteur M1, configuré avec :
-- Substances : `glucose`, `oxygen`, `carbon_dioxide`, `water`
-- Réaction : réactifs `[(glucose, 1), (oxygen, 6)]`, produits `[(carbon_dioxide, 6), (water, 6)]`
-- `energie_libre` : valeur **positive**, **configurée** (pas dérivée de `delta_g_reaction`), exprimée en UE/UR selon les paramètres de simulation ; le test vérifie que le moteur peut représenter la réaction avec ses coefficients réels et que les quantités de substances sont cohérentes avec la stœchiométrie, sans prétendre à une conversion physique entre ΔG°' et `energie_libre`.
-- `fraction_recuperee` : paramètre de simulation
-- `limite_debit` : ≥ 1
-- `conditions` : présence des réactifs
 
-permet de réaliser la réaction lorsque glucose ≥ 1 et oxygène ≥ 6, et de ne pas la réaliser si l'un des réactifs manque. Le bilan matière et énergie est vérifié numériquement.
+- Substances : `glucose`, `oxygen`, `carbon_dioxide`, `water`.
+- Réaction :
+  - réactifs : `[(glucose, 1), (oxygen, 6)]` ;
+  - produits : `[(carbon_dioxide, 6), (water, 6)]`.
+- `energie_libre` : paramètre abstrait de simulation strictement positif, exprimé en UE/UR.
+- `fraction_recuperee` : paramètre de simulation compris entre 0 et 1, sans valeur biologique par défaut.
+- `limite_debit` : supérieure ou égale à 1.
+- `conditions` : présence des réactifs nécessaires.
+
+permet de réaliser la réaction lorsque les quantités de glucose et d'oxygène sont suffisantes, et ne permet pas de la réaliser si l'un des réactifs manque.
+
+Le test vérifie numériquement :
+- les coefficients stœchiométriques ;
+- les quantités consommées et produites ;
+- le bilan matière ;
+- le calcul de l'énergie abstraite récupérée à partir des paramètres configurés ;
+- la reproductibilité du résultat.
+
+La valeur de `delta_g_reaction`, lorsqu'elle est renseignée, reste une référence scientifique exprimée en kJ/mol. Elle n'est pas utilisée pour calculer `energie_libre` et aucune conversion entre ces unités n'est effectuée par ce test.
 
 ## 15. Paramètres et valeurs numériques
 
