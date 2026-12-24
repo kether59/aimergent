@@ -26,7 +26,7 @@ Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
 ## 2. Dépendances M1
 
 - Godot 4.x installé
-- Architecture M0 validée (référence docs/ADR/M0_Validated.md)
+- Architecture M0 validée (référence docs/adr/0001-architecture-m0.md)
 - Aucun framework externe requis (natif Godot privilégié)
 - Jolt Physics non inclus M1
 

@@ -38,8 +38,8 @@ Chaque fichier doit contenir les sections suivantes, dans l'ordre :
 
 ### Archivage des anciens ADR
 
-- Les ADR déjà créés dans l'ancien dossier `docs/ADR/` sont conservés en l'état et restent accessibles. Ils ne sont pas supprimés.
-- L'ADR-0001 (`docs/ADR/0001-architecture-m0.md`) est le seul ADR archivé à ce jour ; son statut est `ACCEPTED`.
+- Les ADR déjà créés sont conservés en l'état dans `docs/adr/` et restent accessibles. Ils ne sont pas supprimés.
+- L'ADR-0001 (`docs/adr/0001-architecture-m0.md`) est le seul ADR archivé à ce jour ; son statut est `ACCEPTED`.
 - Tous les futurs ADR seront créés directement dans `docs/adr/`, avec numérotation continue à partir du dernier identifiant utilisé.
 - Les chemins de référence actuels : `docs/adr/0001-architecture-m0.md` pour l'ADR-0001.
 
