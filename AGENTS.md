@@ -207,3 +207,22 @@ La priorité absolue est de construire un moteur de simulation vivant, cohérent
 Ne pas sacrifier la qualité de la simulation pour obtenir rapidement un résultat visuellement impressionnant.
 
 Chaque fonctionnalité doit contribuer directement à cet objectif.
+
+## annexe : Godot Development
+
+- Godot version: 4.8.x
+- Language: GDScript 4.x
+- Editor executable: configurable
+- Console executable: configurable
+
+Before declaring a task complete:
+
+1. Run Godot headless validation.
+2. Run the relevant automated tests.
+3. Check the process exit code.
+4. Report errors and warnings.
+5. Never claim that the game was visually tested
+   unless it was actually launched and inspected.
+
+Do not launch multiple instances of the same
+project without checking for an existing process.
