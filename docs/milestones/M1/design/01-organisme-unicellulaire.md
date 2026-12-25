@@ -458,7 +458,7 @@ Les anciens tests « oxygène suffisant », « asphyxie » et « récupération 
 
 L'environnement fournit, dans chaque **cellule discrète** de l'espace aquatique, un ensemble de quantités disponibles par substance : `get_local_substance(cellule, substance_id) -> quantité_disponible`.
 
-**Modèle spatial retenu pour M1 : grille discrète régulière** (proposition à valider).
+**Modèle spatial retenu pour M1 : grille discrète régulière** (confirmé).
 
 - L'espace aquatique est un **pavé droit borné** de dimensions finies, défini par `world_min` (Vector3) et `world_max` (Vector3), avec `world_min < world_max` composante par composante. Toutes les coordonnées sont finies (non NaN, non ±∞).
 - Ce volume est subdivisé en une grille 3D régulière de cellules cubiques.
@@ -507,7 +507,7 @@ L'environnement fournit, dans chaque **cellule discrète** de l'espace aquatique
 
 **Statut de la grille (trois niveaux distincts)** :
 1. **Spécification opérationnelle** : le modèle de grille 3D régulière est **entièrement spécifié** ci-dessus (indices, bornes, couverture, débordements, sémantique des stocks).
-2. **Décision de scénario** : confirmer l'utilisation de cette grille (vs alternative « zone = position exacte, sans partage ») reste un **arbitrage ouvert** ; ce n'est pas une lacune de spécification.
+2. **Décision de scénario** : confirmée l'utilisation de cette grille (vs alternative « zone = position exacte, sans partage »). Ce n'est pas une lacune de spécification.
 3. **Implémentation** : **non réalisée** dans le cadre de ce document de conception.
 
 Les paramètres `world_min`, `world_max`, `grid_origin`, `cell_size` et `grid_dims` doivent être explicitement définis dans la configuration de scénario lorsque la grille est retenue.
@@ -721,26 +721,22 @@ Consommation avant déplacement (les réactions utilisent toujours la cellule de
 
 ### 12.1 Stratégie de génération de nombres pseudo-aléatoires
 
-Deux options restent ouvertes à l'arbitrage humain (aucune n'est choisie ici) :
-- **Option 1** : générateurs indépendants avec état courant (sauvegardés/restaurés).
-- **Option 2** : génération déterministe par événement sans état supplémentaire.
-
-**Identifiant d'événement aléatoire (applicable aux deux options)** : pour garantir la reproductibilité et éviter toute collision, l'identifiant d'un événement aléatoire **doit** distinguer :
+La stratégie retenue est **Option 2** : génération déterministe par événement sans état supplémentaire. L'identifiant d'un événement aléatoire doit distinguer :
 1. la **graine** de simulation ;
 2. l'**organisme** (`organisme.id`) ;
 3. le **cycle** courant (numéro de cycle absolu ou `cycles_lived` au début du cycle) ;
 4. le **type d'événement** (ex. : renouvellement de direction) ;
 5. un **indice ou contexte** lorsque plusieurs événements du même type peuvent survenir pour le même organisme dans le même cycle.
 
-Un identifiant réduit à `graine + organisme.id` est insuffisant.
+L'identifiant est défini comme `seed + organism.id + cycle + event_type + context_index`. Un identifiant réduit à `graine + organism.id` est insuffisant.
 
 ### 12.2 Restauration de l'état RNG
 
-Conditionnelle : la restauration directe d'un état courant ne s'applique que si la stratégie RNG retenue utilise des générateurs avec état (principalement Option 1).
+La restauration directe d'un état courant ne s'applique plus car la stratégie retenue (Option 2) ne maintient pas d'état entre les tirages. La reproductibilité est assurée par la sérialisation des identifiants d'événements (seed, id, cycle, type, contexte), non par la restauration d'état du générateur. Cette décision rend T-15 (reproductibilité implémentée) conditionnelle au choix final de la stratégie, mais compatible avec les exigences architecturales M0.
 
 ### 12.3 Règle de direction
 
-Proposition conditionnelle : l'utilisation d'un générateur dédié (`organism_[id]`) n'est pas retenue tant que la stratégie RNG n'est pas arbitrée.
+Avec la stratégie Option 2, l'utilisation d'un générateur dédié (`organism_[id]`) avec état n'est pas nécessaire : chaque tirage est dérivé de manière déterministe de l'identifiant d'événement (§12.1), sans état persistant par organisme.
 
 ### 12.4 Reproductibilité
 
@@ -753,7 +749,7 @@ Distinction obligatoire :
 | **Reproductibilité implémentée** | **Non** — dépend du choix RNG (ouvert) |
 | **Reproductibilité testée** (T-15) | **Non** — T-15 conditionnel au choix RNG |
 
-La stratégie retenue (à choisir par arbitrage humain) devra satisfaire :
+La stratégie retenue (Option 2, cf §12.1) devra satisfaire :
 - même graine et même état initial ;
 - même configuration et même version ;
 - même ordre d'exécution ;
@@ -1052,8 +1048,8 @@ Cette validation porte sur la **conception et la spécification** du modèle d'o
 
 ### 19.1 Limites connues ne bloquant pas la validation
 
-1. **Stratégie RNG** (Option 1 ou 2, §12) : les deux options restent compatibles avec le modèle ; les critères de reproductibilité et d'identifiant d'événement sont définis ; T-15 reste conditionnel au choix.
-2. **Grille spatiale** : le modèle de grille 3D régulière est **entièrement spécifié** (§9.1) ; le choix formel de le retenir (vs alternative zone = position) est un arbitrage de scénario, pas une lacune de spécification.
+1. **Stratégie RNG** : arbitrée en faveur de **l'Option 2** (§12.1, décision M1) ; les critères de reproductibilité et d'identifiant d'événement sont définis ; T-15 reste à implémenter et tester.
+2. **Grille spatiale** : le modèle de grille 3D régulière est **entièrement spécifié** (§9.1) et **confirmé** (décision de scénario arbitrée).
 3. **Paramètres expérimentaux** (`reserves_initiales`, vitesses, coûts, `energie_attribuee_par_UR`, `fraction_recuperee`, seuils de tolérance) : valeurs provisoires ou à calibrer ; la structure des paramètres et leurs contraintes de validité sont définies.
 4. **Validation bibliographique** de ΔG°' et du rendement ATP : hors périmètre de la validation de conception ; S-01 couvre les niveaux stœchiométrique, comptable et énergétique abstrait uniquement.
 5. **Texte historique des tests T-01–T-14** antérieurs à V2.4.7 : reconstitué à partir des comportements spécifiés ; une confrontation avec une archive externe reste optionnelle.

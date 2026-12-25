@@ -984,4 +984,33 @@ Toutes ne bloquent pas la définition des interfaces.
 - Invariants explicites ✓
 - Erreurs signalées, jamais corrigées silencieusement ✓
 
-**Le document est prêt à être utilisé comme spécification d'interfaces pour l'implémentation M1.** 
+**Le document est prêt à être utilisé comme spécification d'interfaces pour l'implémentation M1.**
+
+---
+
+## 12. Décisions résolues (arbitrage M1)
+
+Cette section consigne les décisions ouvertes de §9, arbitrées pour le lancement M1. Les critères de rejet (option inadaptée) et les justifications sont fournis.
+
+### Décision 1 — Stratégie RNG : **Option 2** (génération déterministe par événement, sans état supplémentaire)
+
+- **Option 1** (générateurs avec état courant, sauvegardés dans `rng_state`) a été écartée : elle introduit la complexité de la sérialisation d'état (moteur de PRNG, format, restauration exacte) pour un besoin M1 encore limité (renouvellement de direction uniquement).
+- **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.
+- Conséquence : la clé `rng_state` dans `SimulationState` ne conserve pas d'état par générateur ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
+
+### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
+
+- Le modèle « zone = position exacte, sans partage » n'est pas retenu pour M1 : il empêche la sémantique de partage de stocks entre organismes de même cellule (§9.1/§9.2) et alourdit le modèle. La grille 3D régulière (§9.1) est confirmée, avec `grid_origin = world_min` (convention recommandée).
+
+### Décision 3 — Tolérances numériques : politique par domaine, valeurs non fixées
+
+- Le document maintient la politique de tolérances par domaine (§9.3 du design organismique, §9.3 de ce document) sans fixer de valeurs arbitraires.
+- Les valeurs de référence pour l'implémentation (ex. : seuil de neutralisation UQS ≈ 0, seuil de normalité direction ε_dir ≈ 1e-3) seront documentées dans la spécification d'implémentation et couvertes par les tests (cas proches des seuils).
+
+### Décision 4 — Cartographie des IDs RNG : confirmée par identifiant d'événement
+
+- Identifiant d'événement aléatoire : `seed + organism.id + cycle (numéro absolu) + type d'événement + indice/contexte le cas échéant` (§12.1 du design organismique). Ce mapping est confirmé et applicable aux deux options de RNG.
+
+### Décision 5 — Versionnement initial du format de sauvegarde : **1**
+
+- Au lancement M1, `save_format_version = 1`. Tout changement structurel des objets incrémente `format_version` (§8.1) et bloque la restauration des formats incompatibles. 
