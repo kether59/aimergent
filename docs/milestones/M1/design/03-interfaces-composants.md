@@ -24,7 +24,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | Rien (mutation interne du registre). |
 | **Dépendances autorisées** | Lecture seule du registre ; accès aux autres structures via ID. |
 | **Dépendances interdites** | Stocker les stocks environnementaux. |
-| **Opérations** | `register(sub: Substance) -> bool`, `get_substance(id: int) -> Optional[Substance]`, `validate_reference(org_id: int, rxn_id: int, sub_id: int) -> bool`. |
+| **Opérations** | `register(sub: Substance) -> bool`, `get_substance(id: int) -> Substance = null`, `validate_reference(org_id: int, rxn_id: int, sub_id: int) -> bool`. |
 | **Effets de bord** | Mutation interne du dictionnaire de registre. |
 | **Erreurs possibles** | ID non entier/négatif, référence vers substance inconnue. |
 | **Invariants garantis** | Chaque `substance_id` unique ; toute référence dans une réaction pointe vers un `substance_id` déclaré. |
@@ -38,7 +38,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `bool` (valide) ou `None` (invalide) ; peut lever exception. |
 | **Dépendances autorisées** | Registres `Substance`, `MetabolicReaction`. |
 | **Dépendances interdites** | Calculer les avancées ou demandes. |
-| **Opérations** | `validate(reaction: MetabolicReaction) -> bool`, `check_delta_g(reaction: &MetabolicReaction) -> void`. |
+| **Opérations** | `validate(reaction: MetabolicReaction) -> bool`, `check_delta_g(reaction: MetabolicReaction) -> void`. |
 | **Effets de bord** | Mutation interne du champ `reaction` (marquage invalide). |
 | **Erreurs possibles** | Coefficients ≤ 0, doublons intra‑liste, `delta_g_reaction` sans `delta_g_type`, `delta_g_type == CONDITIONAL` sans `delta_g_conditions` non vide, `energie_attribuee_par_UR < 0`. |
 | **Invariants garantis** | Après validation, la réaction est cohérente et prête à être utilisée par `MetabolismEngine`. |
@@ -66,7 +66,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `ξ_effectif`, `demande_i,r,s`, `produits`, `E_récupérée`, `E_dépensée`, `réserves_finales`. |
 | **Dépendances autorisées** | `Substance`, `MetabolicReaction`, `Organism`, `Cell`, `Environment`, `SimulationConfig`. |
 | **Dépendances interdites** | Modifier directement les stocks de l’environnement pendant le calcul. |
-| **Opérations** | `evaluate(candidates) -> List<Tuple<int,float>>`, `allocate(requests) -> Dict{substance_id:float}`, `compute_energy(ξ, energie_attribuee, fraction) -> float`, `compute_maintenance(dt) -> float`, `compute_displacement(position_init, direction, distance_real) -> float`. |
+| **Opérations** | `evaluate(candidates: List[Tuple[int, float]]) -> List[Tuple[int, float]]`, `allocate(requests: Dict[int, float]) -> Dict[int, float]`, ... |
 | **Effets de bord** | Résultats temporaires (`_temp_results`) ; pas de mutation des stocks. |
 | **Erreurs possibles** | Réaction sans produit (rejet), `ξ_max` négatif, allocation dépasse `limite_debit`. |
 | **Invariants garantis** | Conservation comptable des réactifs/produits ; bilan énergétique via `E_récupérée − E_dépensée`. |
@@ -76,11 +76,11 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Collecter les demandes, résoudre les concurrences par substance et par cellule, appliquer l’allocation proportionnelle, prendre en compte plusieurs réactions du même organisme, respecter l’ordre canonique. |
-| **Données reçues** | `organism: Organism`, `reaction_id: int`, `cell: int` (cellule de début de cycle), `initial_stocks: Dictionary{substance_id: float}`. |
-| **Données retournées** | `allocations: Dict{substance_id: float}`, `demandes_total: Dict{substance_id: float}`. |
+| **Données reçues** | `organism: Organism`, `reaction_id: int`, `cell: int` (cellule de début de cycle), `initial_stocks: Dictionary[int, float]` (clé : substance_id). |
+| **Données retournées** | `allocations: Dictionary[int, float]`, `demandes_total: Dictionary[int, float]` (clé : substance_id). |
 | **Dépendances autorisées** | `Cell`, `Environment`, `MetabolicReaction`, `Organism`, `SimulationConfig`. |
 | **Dépendances interdites** | Prioriser aucune réaction ; ne pas précalculer les consommations avant allocation. |
-| **Opérations** | `collect_requests(organism) -> List<Request>`, `resolve_concurrent(cell, reactions, stocks) -> Dict`, `apply_allocation(allocations, stocks) -> None`. |
+| **Opérations** | `collect_requests(organism) -> List<Request>`, `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]`, `apply_allocation(allocations: Dictionary[int, float], stocks: Dictionary[int, float]) -> None`. |
 | **Ordre canonique** | Tri organismes par `id` croissant ; tri réactions par `reaction_id` croissant. |
 | **Effets de bord** | Mutation atomique de `Cell.substances` ; pas de propagation avant cycle suivant. |
 | **Erreurs possibles** | Cellule hors plage, stock négatif après allocation, résultat dépendant de l’ordre d’entrée (rejet si ordre change). |
@@ -106,7 +106,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Calculer les gains issus des réactions effectivement allouées, la maintenance, le coût du déplacement, appliquer le bilan net unique, borner les réserves, déterminer la mortalité énergétique. |
-| **Données reçues** | `organisms: Array[Organism]`, `environment: Environment`, `simulation_config: SimulationConfig`, `reaction_results`, `allocations: Dict{substance_id: float}`, `displacements: Array<DisplacementResult>`, `rng_state` (optionnel). |
+| **Données reçues** | `organisms: Array[Organism]`, `environment: Environment`, `simulation_config: SimulationConfig`, `reaction_results`, `allocations: Dictionary[int, float]`, `displacements: Array[DisplacementResult]`. |
 | **Données retournées** | `reserves_finales: Array[float]`, `energy_gained: Array[float]`, `energy_spent: Array[float]`, `mortality_count: int`, `total_reserves: float`. |
 | **Dépendances autorisées** | `MetabolismEngine`, `MovementSystem`, `Organism`, `Cell`, `Environment`, `SimulationState`. |
 | **Dépendances interdites** | Dupliquer le calcul énergétique ailleurs ; ne pas calculer la reproduction. |
@@ -121,25 +121,25 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 |---|---|
 | **Responsabilité** | Coordonner le cycle complet, imposer les phases globales, garantir la lecture de l’état initial, appeler les composants dans le bon ordre, assurer la cohérence des mises à jour. |
 | **Données reçues** | `initial_state: SimulationState`, `config: SimulationConfig`, `organisms: Array[Organism]`, `environment: Environment`, `reaction_configs: Array[MetabolicReaction]`. |
-| **Données retournées** | `next_simulation_state: SimulationState`, `log: List<String>` (événements). |
+| **Données retournées** | `next_simulation_state: SimulationState`, `log: Array[String]` (événements). |
 | **Dépendances autorisées** | `MetabolismEngine`, `ResourceAllocator`, `MovementSystem`, `EnergySystem`, `RandomService`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid`, `SimulationState`. |
 | **Dépendances interdites** | Contenir les détails métier des réactions, d’allocation ou de déplacement. |
 | **Opérations** | `run_cycle(cycle: int) -> SimulationState` : étapes 1‑11 (voir §4). `read_initial(state) -> SimulationState`, `write_state(state) -> void`. |
 | **Ordre d’appel** (par cycle) | 1. Lecture état initial ; 2. Évaluation candidates (`ξ_max`) ; 3. Calcul des demandes ; 4. Allocation concurrentielle (par cellule) ; 5. Application consommations/produits ; 6. Calcul énergie récupérée ; 7. Maintenance ; 8. Déplacement ; 9. Bilan réserves unique ; 10. Mortalité (`alive = false` si réserves ≤ 0) ; 11. Mise à jour historique (`cycles_lived++`) ; 12. Décrémentation compteurs direction ; 13. Gestion RNG & renouvellement direction. |
 | **Effets de bord** | Mutation des champs `position`, `direction`, `reserves`, `alive`, `direction_cycles_remaining`, `cycles_lived`. |
-| **Erreurs possibles** | Organismes morts ignorés des cycles suivants ; RNG invalide → signal `RNG_error` ; état RNG restauré uniquement si stratégie avec état retenue. |
+| **Erreurs possibles** | Organismes morts ignorés des cycles suivants ; RNG invalide → signal `RNG_error` ; état RNG non persistant (stratégie Option 2) : reproductibilité par graine et identifiants d'événements. |
 | **Invariants garantis** | Ordre canonique (tri `id` puis `reaction_id`) ; calcul simultané sur état initial ; produits marqués indisponibles jusqu’au cycle suivant. |
 
 ### I. RandomService
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Fournir les tirages nécessaires, respecter la stratégie RNG retenue, garantir des événements identifiables, permettre la sauvegarde/restauration si applicable. |
+| **Responsabilité** | Fournir les tirages nécessaires, respecter la stratégie RNG retenue (Option 2), garantir des événements identifiables par `seed + organism.id + cycle + event_type + context_index`. |
 | **Données reçues** | `seed: int`, `event_type: String`, `organism_id: int`, `cycle: int`, `organism: Organism` (optionnel). |
 | **Données retournées** | `(direction_normalized: Vector3, new_direction: Vector3?, event_key: String)`. |
 | **Dépendances autorisées** | Générateur interne, `Organism`, `SimulationState`. |
-| **Dépendances interdites** | Choisir la stratégie RNG ; générer vecteurs aléatoires pour chaque organisme/cycle. |
-| **Opérations** | `draw_event(event_type, organism_id, cycle) -> EventInfo`, `reset(organism_id, cycle) -> void` (si stratégie avec état). |
+| **Dépendances interdites** | Choisir la stratégie RNG ; générer vecteurs aléatoires pour chaque organisme/cycle ; reset(organism_id, cycle) (stratégie avec état). | |
+| **Opérations** | `draw_event(event_type: String, organism_id: int, cycle: int) -> EventInfo`. |
 | **Effets de bord** | Mutation des états internes du générateur ; pas de propagation vers les autres composants. |
 | **Erreurs possibles** | Génération d’un vecteur nul/non fini → événement `RNG_error` (rejet) ; identifiant d’événement insuffisant (uniquement graine+id+cycle+type) → rejet. |
 | **Invariants garantis** | Identifiant d’événement unique ; même graine + même état initial → mêmes tirages. |
@@ -154,7 +154,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Dépendances autorisées** | `SimulationEngine`, `ResourceAllocator`, `MetabolismEngine`, `MovementSystem`, `EnergySystem`, `RandomService`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid`. |
 | **Dépendances interdites** | Mélanger logique biologique et sérialisation. |
 | **Opérations** | `to_json() -> String` (sérialisation), `from_json(json_string: String) -> SimulationState` (restauration), `update(cycle: int) -> void` (avance d’un cycle). |
-| **Effets de bord** | Mutation des champs `organisms`, `environment`, `rng_state`, `config`, `save_format_version`. |
+| **Effets de bord** | Mutation des champs `organisms`, `environment`, `config`, `save_format_version`. |
 | **Erreurs possibles** | Format non compréhensible → refus de la sauvegarde, message d’avertissement ; champs manquants obligatoires → restauration avortée ; version moteur incompatible → blocage, option « Forcer ». |
 | **Invariants garantis** | Après restauration, l’état reproduit exactement (y compris RNG) si format compatible. |
 
@@ -259,8 +259,8 @@ func register(sub: Substance) -> String:
     if exists: return "ID duplicate"
     else:    self._registry[sub.id] = sub; return "OK"
 
-func get_substance(id: int) -> Optional[Substance]:
-    return self._registry.get(id)
+func get_substance(id: int) -> Substance:
+    return self._registry.get(id) or null
 
 func validate_reference(org_id: int, rxn_id: int, sub_id: int) -> bool:
     return sub_id in self._registry
@@ -283,7 +283,7 @@ func evaluate(candidate: MetabolicReaction, org: Organism, cycle: int) -> float:
     …
 
 # ResourceAllocator
-func resolve_concurrent(cell: int, reactions: Set[int], stocks: Dictionary) -> Dict:
+func resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary) -> Dict:
     …
 
 # MovementSystem
@@ -311,15 +311,15 @@ func load_from_file(path: String) -> SimulationState:
 
 ---
 
-## 7. Décisions ouvertes (rappel)
+## 7. Décisions résolues (rappel)
 
-1. **Stratégie RNG** (Option 1 : état courant / Option 2 : génération déterministe par événement) → impacte `rng_state` et `seed`.
-2. **Grille 3D vs zone position** → influence la présence du champ `environment.cells`.
-3. **Seuils de tolérance numériques** par domaine → définissent les ε utilisées.
-4. **Cartographie des IDs RNG** par organism/cycle → clés dans `rng_state`.
-5. **Versionnement initial du format de sauvegarde** → impact sur la gestion des sauvegardes anciennes.
+1. **Stratégie RNG** → **Option 2 retenue** : génération déterministe par événement, sans état RNG persistant. Identifiant d'événement : `seed + organism.id + cycle + event_type + context_index`. Pas de champ `rng_state` persistant (les données nécessaires à la reproductibilité sont la graine et les identifiants d'événements).
+2. **Grille 3D** → **confirmée** (grille 3D régulière, `grid_origin = world_min`, stocks partagés par organismes de la même cellule).
+3. **Seuils de tolérance numériques** → **par domaine**, valeurs non fixées arbitrairement (à documenter à l'implémentation).
+4. **Cartographie des IDs RNG** → identifiant d'événement : `seed + organism.id + cycle + event_type + context_index` (cycle = numéro absolu).
+5. **Versionnement initial du format de sauvegarde** → version 1.
 
-Aucune ne bloque la définition actuelle des interfaces.
+Aucune de ces décisions bloque la définition actuelle des interfaces.
 
 ---
 

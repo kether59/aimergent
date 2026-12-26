@@ -1,23 +1,12 @@
-# AIMERGENT M1 — Tests de validation des réactions (unité)
-
-extends Node
-
 class_name TestReactionValidator
 
-func _ready():
+extends RefCounted
+
+func run_test(t: TestHarness) -> void:
     var validator = ReactionValidator.new()
     var reaction = MetabolicReaction.new()
+    t.ok(not validator.validate(reaction), "no reactants invalid")
 
-    # --- Test absence de réactif ---
-    assert(not validator.validate(reaction), "réaction sans réactif invalide")
-
-    # --- Test coefficients nuls ---
     var r = MetabolicReaction.new()
-    r.reaction_id = 1
-    r.reactants = [(1, 0.0)]   # coefficient 0 invalide ; real validation would reject
-    # minimal: consider this case
-
-    # --- Test coefficients négatifs ---
-    # For now just check method exists
-
-    print("TestReactionValidator OK")
+    r.reactants.append([1, 1.0])
+    t.ok(validator.validate(r), "has reactants valid")

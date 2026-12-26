@@ -12,13 +12,13 @@ Cette section recense toutes les structures de données nécessaires au fonction
 
 | Objet | Description | Champs clés |
 |-------|-------------|------------|
-| **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String?`, `unit: "UQS"` |
-| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array{(substance_id: int, coefficient: float)}`, `products: Array{(substance_id: int, coefficient: float)}`, `delta_g_reaction: float?`, `delta_g_type: Enum{STANDARD_BIOCHEMICAL, CONDITIONAL}`, `delta_g_conditions: String?`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
-| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array{int}` (références vers `MetabolicReaction`) |
-| **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary{substance_id: float}` (UQS) |
-| **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array{Cell}` |
-| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array{MetabolicReaction}`, `seed: int` |
-| **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array{Organism}`, `environment: Environment`, `rng_state: Dictionary`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
+| **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
+| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
+| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
+| **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : UQS) |
+| **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
+| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array[MetabolicReaction]`, `seed: int` |
+| **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: Environment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 
 > **Note** : Les champs marqués `?` sont optionnels selon les règles de validation §5.1 de la conception M1. Les énumérations sont décrites dans la section 4.
 
@@ -49,7 +49,7 @@ subgraph State [État de simulation sauvegardé]
   SimulationState --> Organism [*]
   SimulationState --> Environment
   SimulationState --> SimulationConfig
-  SimulationState --> rng_state
+
 end
 
 style Registry fill:#e3f2fd,stroke:#1976d2
@@ -84,7 +84,7 @@ var name: String
 
 # Formule chimique optionnelle (ex. "C6H12O6").
 # Non obligatoire en M1 ; peut être absent.
-var formula: String?
+var formula: String = ""
 
 # Unité abstraite de quantité.
 var unit: String = "UQS"
@@ -99,23 +99,24 @@ var reaction_id: int
 
 # Liste de réactifs : tableau de paires (substance_id, coefficient).
 # Aucune doublon intra‑liste autorisé (§5.1).
-var reactants: Array{Tuple2[int, float]}
+# Chaque élément est un tableau [substance_id: int, coefficient: float].
+var reactants: Array[Array]
 
 # Liste de produits : même format que reactants.
-var products: Array{Tuple2[int, float]}
+var products: Array[Array]
 
 # Variation d'énergie libre de Gibbs de référence (optionnel).
 # Si présent, delta_g_type et (le cas échéant) delta_g_conditions doivent l'être aussi.
-var delta_g_reaction: float?
+var delta_g_reaction: float = 0.0
 
 # Nature de delta_g_reaction.
 # - STANDARD_BIOCHEMICAL : ΔG°' (référence standard).
 # - CONDITIONAL : ΔG dans des conditions précises.
 enum DeltaGType { STANDARD_BIOCHEMICAL, CONDITIONAL }
-var delta_g_type: DeltaGType?
+var delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL
 
 # Conditions descriptives (obligatoires si delta_g_type == CONDITIONAL).
-var delta_g_conditions: String?
+var delta_g_conditions: String = ""
 
 # Energie abstraite attribuée par unité de réaction (UE/UR).
 # Doit être ≥ 0 ; négatif invalide → rejet config.
@@ -214,7 +215,7 @@ class_name SimulationState
 var absolute_cycle: int
 var organisms: Array[Organism]
 var environment: Environment
-var rng_state: Dictionary   # état des générateurs RNG pour restauration
+# Champ `rng_state` supprimé (stratégie RNG Option 2 : pas d'état persistant).
 var config: SimulationConfig
 var save_format_version: int = 1
 var engine_version: String = "AIMERGENT-M1"
@@ -230,13 +231,13 @@ var engine_version: String = "AIMERGENT-M1"
 |-------|---------------|----------------|-----------|
 | `id` | `int` | — | Entier positif, attribué séquentiellement. |
 | `name` | `String` | — | Libre. |
-| `formula` | `String?` | — | Optionnel. |
+| `formula` | `String` | — | Optionnel. |
 | `unit` | `String` | "UQS" | Unité abstraite de quantité (§4.2 conception M1). |
 | `reaction_id` | `int` | — | Unique par configuration. |
 | `coefficient` | `float` | — | Strictement positif (>0). |
-| `delta_g_reaction` | `float?` | kJ/mol (référence) | Optionnel ; voir règles de typage §5.1.1. |
+| `delta_g_reaction` | `float = 0.0` | kJ/mol (référence) | Optionnel (0.0 = absent ; GDScript 4.x n'a pas de type nullable) ; voir règles de typage §5.1.1. |
 | `delta_g_type` | `DeltaGType enum` | — | Obligatoire si `delta_g_reaction` présent. |
-| `delta_g_conditions` | `String?` | — | Obligatoire si `delta_g_type == CONDITIONAL`. |
+| `delta_g_conditions` | `String = ""` | — | Obligatoire si `delta_g_type == CONDITIONAL` (chaîne vide = absent). |
 | `energie_attribuee_par_UR` | `float` | UE/UR | ≥ 0 ; négatif invalide. |
 | `fraction_recuperee` | `float` | [0,1] | Sans dimension. |
 | `limite_debit` | `float` | UR/cycle | ≥ 0. |
@@ -257,7 +258,7 @@ var engine_version: String = "AIMERGENT-M1"
 | `grid_origin`, `world_min`, `world_max` | `Vector3` | m | Finis, non NaN/∞. |
 | `cell_size` | `float` | m | >0, finie. |
 | `grid_dims` | `Vector3i` | cellules | ≥1 par axe. |
-| `rng_state` | `Dictionary` | — | État des générateurs aléatoires (voir §12). |
+
 
 ---
 
@@ -280,7 +281,7 @@ var engine_version: String = "AIMERGENT-M1"
 |-----------|------------------|-----------------------|
 | `Organism` | `position`, `direction`, `direction_cycles_remaining`, `reserves`, `alive` (devient `false` au décès), `cycles_lived` (incrémenté) | Moteur de simulation, à chaque cycle. |
 | `Cell` | `substances` (quantités UQS) | Moteur d'allocation concurrentielle (§9.3) ; modifications atomiques après résolution ξ. |
-| `SimulationState` | `rng_state`, `absolute_cycle` | Lors sauvegarde/restoration. |
+| `SimulationState` | `absolute_cycle` | Lors sauvegarde/restoration. |
 
 ### 5.3 Protection des invariants
 
@@ -340,11 +341,11 @@ var engine_version: String = "AIMERGENT-M1"
 | Option | Facilité implémentation | Compatibilité Godot 4.x | Lisibilité/débogage | Performances (peu d'organismes) | Volume données | Versionnement | Sauvegarde/Restauration RNG | Reprise exacte simulation | Migrations futures | Dépendances externes |
 |--------|------------------------|-------------------------|----------------------|-----------------------------------|----------------|---------------|----------------------------|--------------------------|--------------------|----------------------|
 | **Sérialisation native Godot `Resource`** | Élevée (types Godot, auto‑save) | Parfaite (ressource Godot) | Élevée (format texte lisible via `ResourceSaver`) | Bonne | Faible à modéré (ressources files) | Possible via `class_name` + numéro de version | État RNG stocké dans ressource fille | Oui, si état RNG inclus | Facile (ajout de champs) | Aucun |
-| **Sauvegarde JSON structurée** | Moyenne (besoin d’écrire/lecture manuelle) | Parfaite (JSON de Godot) | Moyenne (texte, mais schema explicite) | Très bonne (textuel, léger) | Modéré (texte) | Possible via `save_format_version` | État RNG stocké dans champ dédié | Oui, à condition de sauvegarder intégralement `rng_state` | Possible (ajout de nouveaux champs) | Aucun |
+| **Sauvegarde JSON structurée** | Moyenne (besoin d’écrire/lecture manuelle) | Parfaite (JSON de Godot) | Moyenne (texte, mais schema explicite) | Très bonne (textuel, léger) | Modéré (texte) | Possible via `save_format_version` | Reproductibilité par graine + identifiants d’événements | Oui, si identifiants d’événements inclus | Possible (ajout de nouveaux champs) | Aucun |
 | **Sauvegarde binaire dédié** | Faible (code personnalisé) | Bonne (format propriétaire) | Faible (non lisible sans outils) | Excellente (compact) | Faible (binaire) | Personnalisé (magic number + version) | Doit être reproduit manuellement | Possible mais complexe | Difficile (schéma changeant) | Aucun |
 | **Base SQLite / DB externe** | Faible à moyenne (bibliothèque tierce) | Nécessite plugin ou gestion manuelle | Faible (requêtes SQL) | Juste (surhead DB) | Élevé (overhead) | Via migrations SQL | RNG difficile à mapper | Reprise complexe (queries) | Possible mais **surdimensionné** M1 | Oui (bibliotheque SQLite) |
 
-**Conclusion** : Pour M1, la **sauvegarde JSON structurée** couplée à des ressources Godot `Resource` pour les configurations statiques offre le meilleur équilibre : lisibilité, pas de dépendance externe, versionnage natif via `save_format_version`, et capacité à stocker l’état RNG complet. Une base de données n'est justifiée que pour des scénarios d'exploitation grand public hors portée M1.
+**Conclusion** : Pour M1, la **sauvegarde JSON structurée** couplée à des ressources Godot `Resource` pour les configurations statiques offre le meilleur équilibre : lisibilité, pas de dépendance externe, versionnage natif via `save_format_version`, et reproductibilité assurée par la graine et les identifiants d'événements (stratégie RNG Option 2, sans état RNG persistant). Une base de données n'est justifiée que pour des scénarios d'exploitation grand public hors portée M1.
 
 ### 7.2 Recommandation
 
@@ -353,10 +354,10 @@ var engine_version: String = "AIMERGENT-M1"
   - `absolute_cycle`
   -Liste des organismes avec tous leurs champs (voir `SimulationState`) ;
   - Description de l'environnement (grille, world bounds) ;
-  - `rng_state` : dictionnaire contenant les états courants des générateurs aléatoires (selon stratégie choisie) ;
+  
   - `save_format_version` (incrémenté à chaque changement structurel) ;
   - `engine_version` (identifiant du moteur, ex. "AIMERGENT-M1").
-- **Restauration** : création d'un `SimulationState` à partir du JSON, rechargement des ressources statiques, remise à jour des générateurs RNG via les états stockés. Si le format est inconnu ou incompatible, le moteur refuse la restauration et invite l'utilisateur à mettre à jour la configuration (pas de conversion automatique non prévue).
+- **Restauration** : création d'un `SimulationState` à partir du JSON, rechargement des ressources statiques, remise à jour des générateurs RNG via la graine et les identifiants d'événements (stratégie RNG Option 2). Si le format est inconnu ou incompatible, le moteur refuse la restauration et invite l'utilisateur à mettre à jour la configuration (pas de conversion automatique non prévue).
 
 ---
 
@@ -396,12 +397,7 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
       }
       // (autres cellules suivant le même schéma)
     ]
-  },
-  "rng_state": {
-    "global": { "state": … },
-    "organism_1": { "state": … },
-    "cycle_42": { "state": … }
-    /* selon stratégie RNG retenue */
+    /* état RNG non persistant (stratégie Option 2) : reproductibilité par graine + identifiants d'événements */
   }
 }
 ```
@@ -419,13 +415,13 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
 
 | Décision | État | Impact sur le modèle de données |
 |----------|------|---------------------------------|
-| **Stratégie RNG** (Option 1 : générateurs avec état courants / Option 2 : génération déterministe par événement) | Ouverte (à arbitrer humainement) | Détermine la structure de `rng_state` dans `SimulationState` et le champ `seed` utilisé pour dérivation. |
-| **Niveau de détail de la grille spatiale** (grille 3D régulière vs zone = position exacte sans partage) | Ouverte (spécification grille 3D terminée §9.1, choix de scénario) | Influence la présence et la structure du champ `environment.cells`. |
+| **Stratégie RNG** (Option 1 : générateurs avec état courants / Option 2 : génération déterministe par événement) | **Résolue : Option 2** (génération déterministe par événement) | Pas de champ `rng_state` dans `SimulationState` ; reproductibilité via graine et identifiants d'événements. |
+| **Niveau de détail de la grille spatiale** (grille 3D régulière vs zone = position exacte sans partage) | **Résolue : grille 3D régulière confirmée** | Confirme la présence et la structure du champ `environment.cells`. |
 | **Seuils de tolérance numériques** (par domaine UQS, UE, direction) | Politique à documenter à l'implémentation | Définit les ε valeurs utilisées pour la comparaison de norms, tests de quasi‑zéro, etc. |
-| **Cartographie des IDs RNG par organism/cycle** | Ouverte (identifiant `graine + org.id + cycle + type événement` défini) | Détermine quelles clés figurent dans `rng_state`. |
-| **Versionnement initial du format de sauvegarde** | À fixer (proposition : `1` au lancement M1) | Impact sur la gestion des sauvegardes anciennes ; incrémenté à chaque changementStructurel. |
+| **Cartographie des IDs RNG par organism/cycle** | **Résolue** : identifiant `seed + organism.id + cycle + event_type + context_index` | Détermine les identifiants d'événements ; aucune clé dans un état RNG persistant. |
+| **Versionnement initial du format de sauvegarde** | **Résolue : version 1** | Impact sur la gestion des sauvegardes anciennes ; incrémenté à chaque changement structurel. |
 
-Toutes ces décisions n'empêchent pas la définition actuelle du modèle de données ; elles seront finalisées avant l'implémentation M1 proprement dite.
+Les décisions restantes (tolérances numériques) n'empêchent pas la définition actuelle du modèle de données ; elles seront finalisées avant l'implémentation M1 proprement dite.
 
 ---
 
@@ -449,7 +445,7 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 **Données reçues** :
 - `substance_id: int` (clé)
 - `name: String`
-- `formula: String?`
+- `formula: String = ""`
 - `unit: String = "UQS"`
 
 **Données retournées** : rien (registre muté en place).
@@ -479,11 +475,11 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 
 **Données reçues** :
 - `reaction_id: int`
-- `reactants: Array{Tuple2[int, float]}`
-- `products: Array{Tuple2[int, float]}`
-- `delta_g_reaction: float?`
-- `delta_g_type: DeltaGType?`
-- `delta_g_conditions: String?`
+- `reactants: Array[Array]` — tableau de paires [substance_id: int, coefficient: float]
+- `products: Array[Array]` — tableau de paires [substance_id: int, coefficient: float]
+- `delta_g_reaction: float = 0.0`
+- `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`
+- `delta_g_conditions: String = ""`
 - `energie_attribuee_par_UR: float`
 - `fraction_recuperee: float`
 - `limite_debit: float`
@@ -497,7 +493,7 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 
 **Opérations** :
 - `validate(reaction: MetabolicReaction) -> bool` → retourne `true` si toutes les règles de configuration sont satisfaites.
-- `check_delta_g(reaction: &MetabolicReaction) -> void` (optionnel) → applique les contrôles structurels sur `delta_g_type`/`delta_g_conditions`.
+- `check_delta_g(reaction: MetabolicReaction) -> void` (optionnel) → applique les contrôles structurels sur `delta_g_type`/`delta_g_conditions`.
 
 **Effets de bord** : mutation interne du champ `reaction` (marquage comme invalide) ; aucun effet sur les stocks.
 
@@ -553,11 +549,11 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 
 **Données reçues** :
 - `reaction_id: int`
-- `reactants: Array{Tuple2[int, float]}`
-- `products: Array{Tuple2[int, float]}`
-- `delta_g_reaction: float?`
-- `delta_g_type: DeltaGType?`
-- `delta_g_conditions: String?`
+- `reactants: Array[Array]` — tableau de paires [substance_id: int, coefficient: float]
+- `products: Array[Array]` — tableau de paires [substance_id: int, coefficient: float]
+- `delta_g_reaction: float = 0.0`
+- `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`
+- `delta_g_conditions: String = ""`
 - `energie_attribuee_par_UR: float`
 - `fraction_recuperee: float`
 - `limite_debit: float`
@@ -595,7 +591,7 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 - `organism: Organism`
 - `reaction_id: int` (par réaction)
 - `cell: int` (cellule de la position de début de cycle)
-- `initial_stocks: Dictionary{substance_id: float}` (état initial des stocks de la cellule)
+- `initial_stocks: Dictionary[int, float]` (état initial des stocks de la cellule)
 
 **Données retournées** : `allocations: Dict{substance_id: float}` (quantité allouée par réaction), `demandes_total: Dict{substance_id: float}`.
 
@@ -603,8 +599,8 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 **Dépendances interdites** : ne précalculer pas les consommations avant allocation ; ne prioriser aucune réaction.
 
 **Opérations** :
-- `collect_requests(organism: Organism) -> List<Request>` où `Request{reaction_id, reactants, products, ξ_max}`.
-- `resolve_concurrent(cell: int, reactions: Set<int>, stocks: Dictionary) -> Dict{substance_id: float}` → allocation proportionnelle.
+- `collect_requests(organism: Organism) -> List<Request>` où `Request` est un dictionnaire `{reaction_id: int, reactants: Array[Array], products: Array[Array], xi_max: float}`.
+- `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]` → allocation proportionnelle.
 - `apply_allocation(allocations: Dict{substance_id: float}, stocks: Dictionary) -> None` → met à jour `Cell.substances` et `Cell.stocks` (stock comptable).
 
 **Ordre canonique** : tri des organismes par `id` croissant ; tri des réactions par `reaction_id` croissant.
@@ -673,7 +669,7 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 - `reaction_results: Array<Result>` (per organism/reaction)
 - `allocations: Dict{substance_id: float}`
 - `displacements: Array<DisplacementResult>` (distance, cost)
-- `rng_state` (si applicable)
+
 
 **Données retournées** : `reserves_finales: Array[float]`, `energy_gained: Array[float]`, `energy_spent: Array[float]`, `mortality_count: int`, `total_reserves: float`.
 
@@ -790,7 +786,7 @@ Toutes ces décisions n'empêchent pas la définition actuelle du modèle de don
 - `from_json(json_string: String) -> SimulationState` (restauration).
 - `update(cycle: int) -> void` (avance d'un cycle).
 
-**Effets de bord** : mutation des champs `organisms`, `environment`, `rng_state`, `config`, `save_format_version`.
+**Effets de bord** : mutation des champs `organisms`, `environment`, `config`, `save_format_version`.
 
 **Erreurs possibles** :
 - Format incompréhensible → refuse la sauvegarde, affiche message.
@@ -953,13 +949,13 @@ func load_from_file(path: String) -> SimulationState:
 
 ---
 
-### Décisions ouvertes (rappel)
+### Décisions résolues (rappel)
 
-1. Stratégie RNG (Option 1 vs Option 2) → détermine `rng_state` et `seed`.
-2. Grille 3D vs zone position.
-3. Seuils de tolérance numériques par domaine.
-4. Cartographie des IDs RNG par organism/cycle.
-5. Versionnement initial du format de sauvegarde.
+1. Stratégie RNG → **Option 2** (génération déterministe par événement, pas d'état `rng_state` persistant). Identifiant d'événement : `seed + organism.id + cycle + event_type + context_index`.
+2. Grille 3D régulière confirmée.
+3. Seuils de tolérance numériques par domaine (à documenter à l'implémentation).
+4. Cartographie des IDs RNG : `seed + organism.id + cycle + event_type + context_index`.
+5. Versionnement initial du format de sauvegarde : **1**.
 
 Toutes ne bloquent pas la définition des interfaces.
 
@@ -996,7 +992,7 @@ Cette section consigne les décisions ouvertes de §9, arbitrées pour le lancem
 
 - **Option 1** (générateurs avec état courant, sauvegardés dans `rng_state`) a été écartée : elle introduit la complexité de la sérialisation d'état (moteur de PRNG, format, restauration exacte) pour un besoin M1 encore limité (renouvellement de direction uniquement).
 - **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.
-- Conséquence : la clé `rng_state` dans `SimulationState` ne conserve pas d'état par générateur ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
+- Conséquence : `SimulationState` ne contient plus de champ `rng_state` ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
 
 ### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
 

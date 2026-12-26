@@ -66,7 +66,7 @@ Modéliser un organisme unicellulaire primitif évoluant dans un environnement a
 - Simulation à fréquence fixe de 30 Hz (Δt = 1/30 s), indépendante du rendu.
 - Données biologiques indépendantes des Nodes ; aucun Node par organisme.
 - Aucune bibliothèque externe imposée ; aucune optimisation prématurée.
-- Déterminisme : **objectif architectural** de reproductibilité sur une même configuration (graine, ordre, version). Les **exigences** sont spécifiées (§12) ; la **démonstration** (implémentation + tests, notamment T-15) dépend du choix de stratégie RNG, encore ouvert. La reproductibilité n'est **pas déclarée démontrée** tant que ce choix n'est pas arbitrée, implémentée et testée.
+- Déterminisme : **objectif architectural** de reproductibilité sur une même configuration (graine, ordre, version). Les **exigences** sont spécifiées (§12) ; la **démonstration** (implémentation + tests, notamment T-15) dépend du choix de stratégie RNG, désormais arbitrée en faveur de l'Option 2. La reproductibilité n'est **pas déclarée démontrée** tant que la stratégie n'est pas implémentée et testée.
 
 ## 2. Terminologie et notions fondamentales
 
@@ -653,7 +653,7 @@ Les produits générés sont ajoutés à la zone locale et deviennent disponible
 4. Si l'une de ces contraintes échoue : **rejet** de la configuration — aucune correction silencieuse.
 5. Si valide : **normalisation** `d ← d / ‖d‖` avant utilisation effective.
 
-**Cas B — Direction produite par le RNG** (vecteur brut issu d'un tirage, stratégie encore ouverte §12) :
+**Cas B — Direction produite par le RNG** (vecteur brut issu d'un tirage, stratégie retenue Option 2 §12) :
 1. Le mécanisme de génération doit produire un vecteur **fini et non nul**.
 2. Si le vecteur généré est nul ou non fini : l'événement est **invalide** et doit être traité explicitement (rejet de l'événement ou signalement d'erreur) — **aucune** direction de remplacement arbitraire, **aucune** normalisation artificielle d'un vecteur nul ou non fini.
 3. Si le vecteur est fini et non nul : **normalisation** `d ← d / ‖d‖` avant utilisation effective.
@@ -661,7 +661,7 @@ Les produits générés sont ajoutés à la zone locale et deviennent disponible
 
 - **Décrémentation** : à chaque cycle, `direction_cycles_remaining -= 1`.
 - **Renouvellement** : lorsque `direction_cycles_remaining` atteint 0, une nouvelle direction est obtenue selon la stratégie RNG retenue (Cas B), puis normalisée selon les règles du Cas B.
-- **Règle de persistance** : persistance pendant N cycles ; la reproductibilité reste soumise à la décision RNG (toujours ouverte, §12).
+- **Règle de persistance** : persistance pendant N cycles ; la reproductibilité reste à implémenter et à tester (stratégie Option 2, §12).
 - **Important** : cette section ne choisit **aucune** stratégie RNG et ne définit **aucune** méthode mathématique de génération aléatoire définitive.
 
 ### 10.3 Déplacement par cycle (ordre conservé de la V2.3)
@@ -711,7 +711,7 @@ Pour chaque cycle (Δt = 1/30 s), organismes vivants triés par ID croissant :
 12. Vérification de survie : si `réserves_finales ≤ 0` → `alive = false`.
 13. Mise à jour de l'historique : incrémenter `cycles_lived` pour les organismes **vivants au début du cycle** (y compris ceux qui meurent à l'étape 12).
 14. Mise à jour des compteurs de direction : décrémenter `direction_cycles_remaining` **uniquement pour les organismes encore vivants** après le bilan énergétique (étape 12). Identifier les organismes dont le compteur atteint 0 (nécessitant un renouvellement de direction).
-15. Gestion RNG et application des nouvelles directions (conditionnelle) : pour les organismes identifiés à l'étape 14 comme nécessitant un renouvellement, effectuer les tirages aléatoires nécessaires (selon la stratégie RNG retenue) et appliquer les nouvelles directions. Mettre à jour les états RNG uniquement si la stratégie retenue maintient des états courants, et uniquement pour les événements réellement nécessaires.
+15. Gestion RNG et application des nouvelles directions (conditionnelle) : pour les organismes identifiés à l'étape 14 comme nécessitant un renouvellement, effectuer les tirages aléatoires nécessaires (selon la stratégie RNG retenue) et appliquer les nouvelles directions. Mettre à jour les identifiants d'événements nécessaires (seed, organism.id, cycle, type d'événement, contexte) et les états RNG uniquement si la stratégie retenue maintient des identifiants d'événements persistants.
 
 ### 11.2 Points d'ambiguïté résolus
 
@@ -732,7 +732,9 @@ L'identifiant est défini comme `seed + organism.id + cycle + event_type + conte
 
 ### 12.2 Restauration de l'état RNG
 
-La restauration directe d'un état courant ne s'applique plus car la stratégie retenue (Option 2) ne maintient pas d'état entre les tirages. La reproductibilité est assurée par la sérialisation des identifiants d'événements (seed, id, cycle, type, contexte), non par la restauration d'état du générateur. Cette décision rend T-15 (reproductibilité implémentée) conditionnelle au choix final de la stratégie, mais compatible avec les exigences architecturales M0.
+### 12.2 Restauration de l'état RNG
+
+La restauration directe d'un état courant ne s'applique pas car la stratégie retenue (Option 2) ne maintient pas d'état entre les tirages. La reproductibilité est assurée par la sérialisation des identifiants d'événements (seed, id, cycle, type, contexte), non par la restauration d'état du générateur. Cette décision rend T-15 (reproductibilité implémentée) conditionnelle à l'implémentation de la stratégie Option 2 et à ses tests associés, mais compatible avec les exigences architecturales M0.
 
 ### 12.3 Règle de direction
 
@@ -746,8 +748,8 @@ Distinction obligatoire :
 |--------|-------------------------|
 | **Exigences architecturales** (M0 / §1.3) | Spécifiées : même graine, configuration, version, ordre → mêmes résultats |
 | **Critères de reproductibilité** (§12) | Spécifiés ci-dessous ; identifiant d'événement défini |
-| **Reproductibilité implémentée** | **Non** — dépend du choix RNG (ouvert) |
-| **Reproductibilité testée** (T-15) | **Non** — T-15 conditionnel au choix RNG |
+| **Reproductibilité implémentée** | **Non** — choix de stratégie RNG arbitrée (Option 2), implémentation et tests à réaliser |
+| **Reproductibilité testée** (T-15) | **Non** — T-15 conditionnel à l'implémentation de la stratégie RNG (Option 2) et aux tests associés |
 
 La stratégie retenue (Option 2, cf §12.1) devra satisfaire :
 - même graine et même état initial ;
@@ -757,7 +759,7 @@ La stratégie retenue (Option 2, cf §12.1) devra satisfaire :
 - mêmes résultats après sauvegarde puis restauration (lorsqu'applicable) ;
 - tests spécifiques pour les organismes effectuant plusieurs tirages pendant un même cycle.
 
-**Ne pas déclarer la reproductibilité démontrée** tant que la stratégie n'est pas choisie, implémentée et testée.
+**Ne pas déclarer la reproductibilité démontrée** tant que la stratégie n'est pas implémentée et testée.
 
 ## 13. Tests techniques
 
@@ -805,7 +807,7 @@ Les tests ci-dessous sont dérivés des fonctionnalités M1 explicitement spéci
   - les **écarts numériques d'opération** (s'il y en a) sont suivis séparément de l'état « neutralisé » ; leur somme sur plusieurs opérations reste compatible avec les tolérances documentées ;
   - valeur **négative** (arrondi) → rejet ou signalement, jamais conversion silencieuse en zéro.
   La neutralisation n'équivaut pas à une disparition physique de matière. Si la même politique s'applique aux réserves ou flux énergétiques, les mêmes contrôles d'écarts s'appliquent côté énergie.
-- **T-15** : Reproductibilité avec restauration RNG — **non exécutable tant que la stratégie RNG n'est pas choisie** ; ne démontre pas la reproductibilité à ce stade. S'applique pleinement surtout si une stratégie avec état (Option 1) est retenue.
+- **T-15** : Reproductibilité avec restauration RNG — **non exécutable tant que la stratégie RNG n'est pas implémentée et testée** ; ne démontre pas la reproductibilité à ce stade. S'applique pleinement si une stratégie avec état (Option 1) est retenue ; avec Option 2, T-15 vérifie que les mêmes identifiants d'événements (seed + organism.id + cycle + type + contexte) produisent les mêmes résultats.
 - **T-16 — Bornes du monde et initialisation** :
   - **Position initiale (création)** — ordre de contrôle : (1) finitude de **chaque** composante (`NaN`, `+∞`, `-∞` rejetés) ; (2) appartenance à `[world_min, world_max]` composante par composante. Rejet explicite si l'une des étapes échoue (jamais de clamp silencieux). Une position initiale valide (finie, dans le volume) est acceptée.
   - **Position en cours de simulation** : une position tentative hors volume est **clampée** (§10.3) ; `cell_index` de la position clampée appartient toujours à `[0, grid_dims−1]`.
@@ -946,7 +948,7 @@ Ces extensions ne doivent pas être anticipées par des optimisations prématur�
 
 ## 17. Conservation des corrections techniques de la V2.3
 
-Les corrections de la V2.3 sont conservées ; la restauration directe de l'état RNG est conditionnée au choix final de la stratégie RNG (§12).
+Les corrections de la V2.3 sont conservées ; la restauration directe de l'état RNG n'est plus applicable avec la stratégie Option 2 retenue (§12.2) — la reproductibilité repose sur les identifiants d'événements, non sur des états persistants.
 
 ## 18. Auto-audit obligatoire
 
@@ -999,7 +1001,7 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 | Produits au cycle suivant | PASS | §9.4 |
 | Traitement explicite des organismes morts (étapes 13–15) | PASS | §11.1 |
 | Séparation identification renouvellement (14) / tirages RNG (15) | PASS | §11.1 |
-| Gestion RNG conditionnée à la stratégie | PASS (spécifié, choix ouvert) | §11.1 étapes 14–15, §12 |
+| Gestion RNG conforme à la stratégie arbitrée (Option 2) | PASS (spécifié, décision arbitrée) | §11.1 étapes 14–15, §12 |
 
 ### Audit E — Cohérence architecturale
 
@@ -1007,8 +1009,8 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 |---|---|---|
 | Contraintes M0 | PASS | §1.3 |
 | Séparation simulation / rendu | PASS | §1.3, §3.1 |
-| Stratégie RNG | PASS (spécifié, choix ouvert) | §12.1 |
-| Grille spatiale discrète + cohérence bornes/indices | PASS (spécifié ; confirmation scénario ouverte) | §9.1 |
+| Stratégie RNG | PASS (spécifié, décision arbitrée Option 2) | §12.1 |
+| Grille spatiale discrète + cohérence bornes/indices | PASS (spécifié ; confirmation confirmée) | §9.1 |
 | `grid_origin ≤ world_min` et contrôles de finitude | PASS | §9.1, §15.3 |
 | Comportement aux limites du monde défini | PASS | §10.3 |
 | Directions config (Cas A) vs RNG (Cas B) distincts | PASS | §10.2, T-12 |
@@ -1044,7 +1046,7 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 Cette validation porte sur la **conception et la spécification** du modèle d'organisme unicellulaire M1. Elle **ne constitue pas** :
 - une validation de l'implémentation logicielle (non écrite) ;
 - une validation expérimentale ou bibliographique complète des paramètres énergétiques de référence (§14) ;
-- un arbitrage des décisions encore ouvertes listées ci-dessous.
+- un arbitrage des décisions restantes listées ci-dessous (§19.2).
 
 ### 19.1 Limites connues ne bloquant pas la validation
 
@@ -1054,12 +1056,12 @@ Cette validation porte sur la **conception et la spécification** du modèle d'o
 4. **Validation bibliographique** de ΔG°' et du rendement ATP : hors périmètre de la validation de conception ; S-01 couvre les niveaux stœchiométrique, comptable et énergétique abstrait uniquement.
 5. **Texte historique des tests T-01–T-14** antérieurs à V2.4.7 : reconstitué à partir des comportements spécifiés ; une confrontation avec une archive externe reste optionnelle.
 
-### 19.2 Décisions ouvertes (n'empêchent pas l'implémentation des règles fondamentales)
+### 19.2 Décisions restantes (n'empêchent pas l'implémentation des règles fondamentales)
 
-| Décision | Pourquoi ouverte | Pourquoi non bloquante pour M1 conception |
-|----------|------------------|-------------------------------------------|
-| Stratégie RNG | Choix d'implémentation à arbitrer | Critères et interfaces définis ; les deux options sont spécifiées |
-| Confirmation grille 3D | Proposition architecturale complète | Spécification opérationnelle suffisante pour coder |
+| Décision | Statut | Pourquoi non bloquante pour M1 conception |
+|----------|--------|-------------------------------------------|
+| Stratégie RNG | **Arbitrée : Option 2** (§12.1) | Critères et interfaces définis ; algorithme de dérivation à documenter à l'implémentation |
+| Confirmation grille 3D | **Confirmée** (décision de scénario arbitrée, §9.1) | Spécification opérationnelle suffisante pour coder |
 | Calibration paramètres | Expérimental | Contraintes et sémantique définies |
 | Seuils de tolérance numériques | Par domaine, à documenter à l'implémentation | Politique et tests imposés |
 | Sources bibliographiques respiration | Mission distincte | Niveaux de validation séparés ; pas de prétention abusive |
@@ -1086,4 +1088,4 @@ Cette validation porte sur la **conception et la spécification** du modèle d'o
 
 Série V2.4.x : sémantique ΔG/ΔG°', énergie ≥ 0, UQS, grille, directions config/RNG, réactions partielles, quantités neutralisées multi-cycles, concurrence intra-organisme, invariants, débordements géométriques, quatre niveaux de validation. **V2.5.0** : validation finale de conception. **V2.5.1** : correctifs ciblés post-validation (chevauchement réactifs/produits, harmonisation S-01 / niveaux de validation, distinction exigences vs démonstration de reproductibilité, origines des UE, statut grille en trois niveaux). **V2.5.2** : clarifications d'implémentabilité (contrôle ΔG conditionnel structurel vs documentaire ; politique de tolérances centralisée ; formulation §14.3 / niveau 3).
 
-**Le modèle M1 est prêt à servir de référence de conception pour l'implémentation**, sous réserve de l'arbitrage des décisions ouvertes ci-dessus au moment opportun du développement.
+**Le modèle M1 est prêt à servir de référence de conception pour l'implémentation**, sous réserve de l'arbitrage des décisions restantes ci-dessus au moment opportun du développement.
