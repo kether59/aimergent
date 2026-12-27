@@ -1,8 +1,30 @@
 # AIMERGENT — Runner SceneTree principal pour les tests headless.
 # Usage : Godot --headless --path <projet> --script res://tests/test_runner_main.gd
 #
-# Convention : chaque test expose `run_test(t: TestHarness)`.
-# Le runner compte les assertions réelles (pass/fail), pas seulement l'appel à _ready().
+# Runner officiel des tests M1 (le runner Node test_runner.gd applique la
+# même convention pour un usage avec une scène).
+#
+# Convention : chaque test expose `run_test(t: TestHarness)` ET déclare
+# `func expected_assertions() -> int` (nombre d'assertions prévues par son
+# déroulé complet). Le runner compare ce nombre aux assertions réellement
+# enregistrées.
+# Garanties du runner :
+#   - les assertions réelles sont comptées via TestHarness (pass/fail) ;
+#   - un script impossible à charger est un échec ;
+#   - un script non instanciable est un échec ;
+#   - un script sans méthode run_test() est un échec ;
+#   - un test sans aucune assertion est invalide (échec) ;
+#   - un test dont le nombre d'assertions enregistrées diffère du nombre
+#     déclaré est invalide (échec) — c'est le seul mécanisme fiable pour
+#     détecter un test interrompu en cours d'exécution ;
+#   - le code de sortie est 0 uniquement si aucun échec, 1 sinon.
+#
+# Limite documentée : GDScript 4.x n'a pas de mécanisme d'exceptions. Une
+# erreur d'exécution dans un test interrompt la fonction en cours ; les
+# assertions déjà enregistrées restent comptées. Sans exceptions, le runner
+# ne peut pas intercepter l'erreur directement : c'est la comparaison
+# assertions enregistrées vs EXPECTED_ASSERTIONS qui rejette un test
+# interrompu (comptage inférieur au déclaré) — jamais annoncé « réussi ».
 #
 # Note : pour un script étendant SceneTree, le point d'entrée est _initialize()
 # (et _ready() n'est pas appelé sur SceneTree).
@@ -45,6 +67,17 @@ func run_tests() -> void:
 		var instance = script.new()
 		if instance.has_method("run_test"):
 			instance.run_test(harness)
+			var total: int = harness.get_total()
+			var expected_from_test: int = -1
+			if instance.has_method("expected_assertions"):
+				expected_from_test = instance.expected_assertions()
+			var declared_ok: bool = (expected_from_test < 0) or (total == expected_from_test)
+			if total == 0 or not declared_ok:
+				var msg: String = "n'a enregistré aucune assertion ou le compte ne correspond pas au déclaré (" + str(total) + " / " + str(expected_from_test) + ")"
+				print("INVALID: " + test_name + " " + msg)
+				_total_failed += 1
+				_failed_tests.append(test_name)
+				continue
 			var p: int = harness.get_passed()
 			var f: int = harness.get_failed()
 			_total_passed += p
@@ -61,7 +94,7 @@ func run_tests() -> void:
 			_total_failed += 1
 			_failed_tests.append(test_name)
 
-	print("Résumé: " + str(_total_passed) + " assertion(s) réussie(s), " + str(_total_failed) + " assertion(s) échouée(s)")
+	print("Résumé: " + str(_total_passed) + " assertion(s) réussie(s), " + str(_total_failed) + " assertion(s)/test(s) échouée(s)")
 	if _failed_tests.size() > 0:
 		print("Tests en échec: " + ", ".join(_failed_tests))
 		quit(1)

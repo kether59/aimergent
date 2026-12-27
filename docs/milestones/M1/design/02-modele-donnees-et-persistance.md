@@ -20,7 +20,7 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array[MetabolicReaction]`, `seed: int` |
 | **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: Environment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 
-> **Note** : Les champs marqués `?` sont optionnels selon les règles de validation §5.1 de la conception M1. Les énumérations sont décrites dans la section 4.
+> **Note** : GDScript 4.x n'a pas de types nullables (`String?`, `float?` n'existent pas). Les champs optionnels utilisent une valeur sentinelle documentée (`String = ""`, `float = 0.0`) ; la présence/absence réelle est tranchée par les règles de validation §5.1 et §6.1. Les énumérations sont décrites dans la section 4.
 
 ---
 
@@ -63,7 +63,7 @@ style State fill:#f3e5f5,stroke:#8e24aa
 - `SimulationConfig` référence toutes les `MetabolicReaction` et l'`Environment` ; elles sont immuables après validation.
 - Chaque `Organism` possède une liste de `reaction_id` qu'il peut exécuter ; ces références ne sont pas stockées dans la sauvegarde mais recomposées à partir de `SimulationConfig`.
 - L'`Environment` (grille, world bounds) est partagé par tous les organismes.
-- `SimulationState` capture une photographie complète (organismes, environnement, RNG) pour reprise.
+- `SimulationState` capture une photographie complète (organismes, environnement) pour reprise.
 
 ---
 
@@ -326,7 +326,7 @@ var engine_version: String = "AIMERGENT-M1"
 - Aucune `reserve` ne sort de `[0, reserves_max]` (clamp unique). Si le solde net hors clamp est hors bornes, le clamp est appliqué ; la valeur dépassant `reserves_max` est dissipée (identifiée comme simplification).
 - Aucune quantité UQS dans une cellule n'est négative ni NaN/∞. Le cas échéant, levée d'événement "violation d'inventaire" ; pas de correction silencieuse.
 - La direction d'un organisme conserve sa norme dans la tolérance `ε_dir` après normalisation, ou signale erreur si tentative de normalisation d'un vecteur nul.
-- L'état RNG, si conservé, reste cohérent avec les événements générés (cf. §12).
+- Aucun état RNG persistant n'est conservé ; la reproductibilité repose sur la graine et les identifiants d'événements (cf. §12).
 
 ### 6.3 Gestion des erreurs
 
@@ -411,7 +411,7 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
 
 ---
 
-## 9. Décisions encore ouverts
+## 9. Décisions résolues (suite)
 
 | Décision | État | Impact sur le modèle de données |
 |----------|------|---------------------------------|
@@ -434,7 +434,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 
 ---
 
-**Fin du document** — Ce modèle de données GDScript et stratégie de persistance constitue la référence technique pour la phase d'implémentation M1, sous réserve des décisions ouvertes listées au §9.
+**Fin du document** — Ce modèle de données GDScript et stratégie de persistance constitue la référence technique pour la phase d'implémentation M1, sous réserve de la décision restante listée au §9.
 
 ## 11. Interfaces minimales entre composants M1
 
@@ -456,7 +456,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 
 **Opérations** :
 - `register(substance: Substance)` → ajoute / rejette en cas d'ID double.
-- `get_substance(id: int) -> Optional[Substance]` → renvoie le `Substance` ou `null`.
+- `get_substance(id: int) -> Substance` → renvoie la `Substance` ou `null` si non trouvée (GDScript 4.x n'a pas de typage nullable).
 - `validate_reference(organism_id: int, reaction_id: int, substance_id: int) -> bool` → vérifie que `substance_id` existe dans le registre.
 
 **Effets de bord** : mutation interne du registre ; aucun effet sur les autres composants.
@@ -485,7 +485,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - `limite_debit: float`
 - `conditions: Array<String>`
 
-**Données retournées** : `bool` (valide) ou `None` (invalide) ; peut aussi lever exception.
+**Données retournées** : `bool` (valide) ou `null` (invalide) ; GDScript 4.x n'a pas de mécanisme d'exception.
 
 **Dépendances autorisées** : aucune autre structure ; accès aux registres `Substance`, `MetabolicReaction`.
 
@@ -566,8 +566,8 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 **Dépendances interdites** : ne modifier directement les stocks de l'environnement pendant la phase de calcul ; utiliser `MetabolismEngine::calculate()` séparément.
 
 **Opérations** :
-- `evaluate(candidates: List<MetabolicReaction>) -> List<Tuple<int, float>>` → pour chaque réaction candidate, calcule `ξ_max`.
-- `allocate(requests: Dict{substance_id: float}) -> Dict{substance_id: float}` → distribution concurrentielle proportionnelle.
+- `evaluate(candidates: Array[MetabolicReaction]) -> Array[Array]` → pour chaque réaction candidate, calcule `ξ_max` (chaque élément est une paire `[réaction_id, ξ_max]`).
+- `allocate(requests: Dictionary[int, float]) -> Dictionary[int, float]` → distribution concurrentielle proportionnelle (clé : substance_id).
 - `compute_energy(ξ: float, energie_attribuee: float, fraction: float) -> float` → E_récupérée.
 - `compute_maintenance(dt: float) -> float` → E_maintenance.
 - `compute_displacement(position_init: Vector3, direction: Vector3, distance_real: float) -> float` → E_déplacement.
@@ -593,15 +593,15 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - `cell: int` (cellule de la position de début de cycle)
 - `initial_stocks: Dictionary[int, float]` (état initial des stocks de la cellule)
 
-**Données retournées** : `allocations: Dict{substance_id: float}` (quantité allouée par réaction), `demandes_total: Dict{substance_id: float}`.
+**Données retournées** : `allocations: Dictionary[int, float]` (quantité allouée par réaction), `demandes_total: Dictionary[int, float]` (clé : substance_id).
 
 **Dépendances autorisées** : `Cell`, `Environment`, `MetabolicReaction`, `Organism`, `SimulationConfig`.  
 **Dépendances interdites** : ne précalculer pas les consommations avant allocation ; ne prioriser aucune réaction.
 
 **Opérations** :
-- `collect_requests(organism: Organism) -> List<Request>` où `Request` est un dictionnaire `{reaction_id: int, reactants: Array[Array], products: Array[Array], xi_max: float}`.
+- `collect_requests(organism: Organism) -> Array[Request]` où `Request` est un dictionnaire `{reaction_id: int, reactants: Array[Array], products: Array[Array], xi_max: float}`.
 - `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]` → allocation proportionnelle.
-- `apply_allocation(allocations: Dict{substance_id: float}, stocks: Dictionary) -> None` → met à jour `Cell.substances` et `Cell.stocks` (stock comptable).
+- `apply_allocation(allocations: Dictionary[int, float], stocks: Dictionary) -> void` → met à jour `Cell.substances` et `Cell.stocks` (stock comptable).
 
 **Ordre canonique** : tri des organismes par `id` croissant ; tri des réactions par `reaction_id` croissant.
 
@@ -667,8 +667,8 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - `environment: Environment`
 - `simulation_config: SimulationConfig`
 - `reaction_results: Array<Result>` (per organism/reaction)
-- `allocations: Dict{substance_id: float}`
-- `displacements: Array<DisplacementResult>` (distance, cost)
+- `allocations: Dictionary[int, float]`
+- `displacements: Array[DisplacementResult]` (distance, cost)
 
 
 **Données retournées** : `reserves_finales: Array[float]`, `energy_gained: Array[float]`, `energy_spent: Array[float]`, `mortality_count: int`, `total_reserves: float`.
@@ -704,7 +704,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - `environment: Environment`
 - `reaction_configs: Array[MetabolicReaction]`
 
-**Données retournées** : `next_simulation_state: SimulationState` (après un cycle), `log: List<string>` (événements).
+**Données retournées** : `next_simulation_state: SimulationState` (après un cycle), `log: Array[String]` (événements).
 
 **Dépendances autorisées** : `MetabolismEngine`, `ResourceAllocator`, `MovementSystem`, `EnergySystem`, `RandomService`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid`, `SimulationState`.  
 **Dépendances interdites** : contenir les détails métier des réactions, d'allocation ou de déplacement.
@@ -734,7 +734,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 **Erreurs possibles** :
 - Cycle avec organismes morts : ils sont ignorés des cycles suivants.
 - RNG invalide (vecteur nul/non fini) → signal `RNG_error`.
-- État RNG restauré uniquement si stratégie RNG avec état retenue.
+- Aucun état RNG persistant n'est restauré (stratégie Option 2) ; la reproductibilité provient de la graine et des identifiants d'événements.
 
 **Invariants garantis** : ordre canonique (tri id puis reaction_id) ; calcul simultané sur état initial ; produits marqués indisponibles jusqu'au cycle suivant.
 
@@ -757,8 +757,8 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 **Dépendances interdites** : ne choisir pas la stratégie RNG ; ne générer pas de vecteurs aléatoires pour chaque organisme/cycle.
 
 **Opérations** :
-- `draw_event(event_type: String, organism_id: int, cycle: int) -> EventInfo` → retourne `(direction_normalized: Vector3, new_direction: Vector3?, event_key: str)`.
-- `reset(organism_id: int, cycle: int) -> void` (si stratégie avec état).
+- `draw_event(event_type: String, organism_id: int, cycle: int)` → retourne une structure (pseudo-code `EventInfo`) composée de `direction_normalized: Vector3`, `new_direction: Vector3` (ou `null` si non renouvellement), `event_key: String`.
+- `reset(organism_id: int, cycle: int) -> void` (non applicable : aucune stratégie avec état retenue).
 
 **Effets de bord** : mutation des états internes du générateur ; pas de propagation vers les composants.
 
@@ -766,7 +766,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - Génération d'un vecteur nul ou non fini → événement `RNG_error` (rejet).
 - Identifiant d'événement insuffisant (uniquement graine+id+cycle+type) → rejet.
 
-**Invariants garantis** : identifiant d'événement unique ; même graine + même état initial → mêmes tirages.
+**Invariants garantis** : identifiant d'événement unique ; même graine → mêmes tirages.
 
 ---
 
@@ -793,7 +793,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - Champs manquants obligatoires → restauration avortée.
 - Version moteur incompatible → blocage, option "Forcer".
 
-**Invariants garantis** : après restauration, l'état reproduit exactement (y compris RNG) si format compatible.
+**Invariants garantis** : après restauration, l'état reproduit exactement si format compatible (aucun état RNG persistant avec la stratégie Option 2).
 
 ---
 
@@ -895,7 +895,7 @@ func register(sub: Substance) -> void:
         self._registry[sub.id] = sub
         return "OK"
 
-func get_substance(id: int) -> Optional[Substance]:
+func get_substance(id: int) -> Substance:
     return self._registry.get(id)
 
 func validate_reference(org_id: int, rxn_id: int, sub_id: int) -> bool:
@@ -921,7 +921,7 @@ func evaluate(candidate: MetabolicReaction, org: Organism, cycle: int) -> float:
     ...
 
 # ResourceAllocator
-func resolve_concurrent(cell: int, reactions: Set<int>, stocks: Dictionary) -> Dict:
+func resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary) -> Dictionary:
     ...
 
 # MovementSystem
@@ -937,7 +937,7 @@ func run_cycle(initial_state: SimulationState, config: SimulationConfig) -> Simu
     ...
 
 # RandomService
-func draw_event(event_type: String, organism_id: int, cycle: int) -> EventInfo:
+func draw_event(event_type: String, organism_id: int, cycle: int) -> Dictionary:
     ...
 
 # SimulationState/SaveService

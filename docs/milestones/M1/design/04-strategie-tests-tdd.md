@@ -29,7 +29,7 @@
 
 **Tests du cycle biologique** (prévus) : lecture cellule de début de cycle, allocation globale avant modification des stocks, produits indisponibles au cycle courant, déplacement après les réactions, mises à jour des compteurs, organismes morts exclus. **Non implémentés**.
 
-**Tests RNG et reproductibilité** : préparés mais conditionnels (stratégie RNG encore ouverte, voir Mission 2). Non déclarent de reproductibilité validée.
+**Tests RNG et reproductibilité** : préparés pour la stratégie RNG Option 2 (génération déterministe par événement, identifiants d'événements). Non implémentés ; ne déclarent pas de reproductibilité validée.
 
 ---
 

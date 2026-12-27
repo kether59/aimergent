@@ -12,6 +12,7 @@ extends RefCounted
 var _passed: int = 0
 var _failed: int = 0
 var _failures: Array[String] = []
+var _total_assertions: int = 0
 
 
 func ok(condition: bool, label: String) -> void:
@@ -44,3 +45,7 @@ func get_failed() -> int:
 
 func get_failures() -> Array[String]:
 	return _failures
+
+
+func get_total() -> int:
+	return _passed + _failed

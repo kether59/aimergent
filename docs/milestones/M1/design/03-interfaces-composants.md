@@ -35,7 +35,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 |---|---|
 | **Responsabilité** | Valider la structure d’une réaction avant utilisation ; contrôler coefficients, références, champs ΔG, valeurs finies. |
 | **Données reçues** | Tableau complet de la `MetabolicReaction` (voir Mission 2). |
-| **Données retournées** | `bool` (valide) ou `None` (invalide) ; peut lever exception. |
+| **Données retournées** | `bool` (valide) ou `null` (invalide) ; GDScript 4.x n'a pas de mécanisme d'exception. |
 | **Dépendances autorisées** | Registres `Substance`, `MetabolicReaction`. |
 | **Dépendances interdites** | Calculer les avancées ou demandes. |
 | **Opérations** | `validate(reaction: MetabolicReaction) -> bool`, `check_delta_g(reaction: MetabolicReaction) -> void`. |
@@ -66,7 +66,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `ξ_effectif`, `demande_i,r,s`, `produits`, `E_récupérée`, `E_dépensée`, `réserves_finales`. |
 | **Dépendances autorisées** | `Substance`, `MetabolicReaction`, `Organism`, `Cell`, `Environment`, `SimulationConfig`. |
 | **Dépendances interdites** | Modifier directement les stocks de l’environnement pendant le calcul. |
-| **Opérations** | `evaluate(candidates: List[Tuple[int, float]]) -> List[Tuple[int, float]]`, `allocate(requests: Dict[int, float]) -> Dict[int, float]`, ... |
+| **Opérations** | `evaluate(candidates: Array[Array]) -> Array[Array]`, `allocate(requests: Dictionary[int, float]) -> Dictionary[int, float]`, ... |
 | **Effets de bord** | Résultats temporaires (`_temp_results`) ; pas de mutation des stocks. |
 | **Erreurs possibles** | Réaction sans produit (rejet), `ξ_max` négatif, allocation dépasse `limite_debit`. |
 | **Invariants garantis** | Conservation comptable des réactifs/produits ; bilan énergétique via `E_récupérée − E_dépensée`. |
@@ -80,7 +80,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `allocations: Dictionary[int, float]`, `demandes_total: Dictionary[int, float]` (clé : substance_id). |
 | **Dépendances autorisées** | `Cell`, `Environment`, `MetabolicReaction`, `Organism`, `SimulationConfig`. |
 | **Dépendances interdites** | Prioriser aucune réaction ; ne pas précalculer les consommations avant allocation. |
-| **Opérations** | `collect_requests(organism) -> List<Request>`, `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]`, `apply_allocation(allocations: Dictionary[int, float], stocks: Dictionary[int, float]) -> None`. |
+| **Opérations** | `collect_requests(organism) -> Array[Request]`, `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]`, `apply_allocation(allocations: Dictionary[int, float], stocks: Dictionary[int, float]) -> void`. |
 | **Ordre canonique** | Tri organismes par `id` croissant ; tri réactions par `reaction_id` croissant. |
 | **Effets de bord** | Mutation atomique de `Cell.substances` ; pas de propagation avant cycle suivant. |
 | **Erreurs possibles** | Cellule hors plage, stock négatif après allocation, résultat dépendant de l’ordre d’entrée (rejet si ordre change). |
@@ -136,13 +136,13 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 |---|---|
 | **Responsabilité** | Fournir les tirages nécessaires, respecter la stratégie RNG retenue (Option 2), garantir des événements identifiables par `seed + organism.id + cycle + event_type + context_index`. |
 | **Données reçues** | `seed: int`, `event_type: String`, `organism_id: int`, `cycle: int`, `organism: Organism` (optionnel). |
-| **Données retournées** | `(direction_normalized: Vector3, new_direction: Vector3?, event_key: String)`. |
+| **Données retournées** | Structure (pseudo-code `EventInfo`) : `direction_normalized: Vector3`, `new_direction: Vector3` (ou `null` si non renouvellement), `event_key: String`. |
 | **Dépendances autorisées** | Générateur interne, `Organism`, `SimulationState`. |
 | **Dépendances interdites** | Choisir la stratégie RNG ; générer vecteurs aléatoires pour chaque organisme/cycle ; reset(organism_id, cycle) (stratégie avec état). | |
-| **Opérations** | `draw_event(event_type: String, organism_id: int, cycle: int) -> EventInfo`. |
+| **Opérations** | `draw_event(event_type: String, organism_id: int, cycle: int)` → structure `EventInfo` (pseudo-code). |
 | **Effets de bord** | Mutation des états internes du générateur ; pas de propagation vers les autres composants. |
 | **Erreurs possibles** | Génération d’un vecteur nul/non fini → événement `RNG_error` (rejet) ; identifiant d’événement insuffisant (uniquement graine+id+cycle+type) → rejet. |
-| **Invariants garantis** | Identifiant d’événement unique ; même graine + même état initial → mêmes tirages. |
+| **Invariants garantis** | Identifiant d'événement unique ; même graine → mêmes tirages. |
 
 ### J. SimulationState / SaveService
 
@@ -156,7 +156,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Opérations** | `to_json() -> String` (sérialisation), `from_json(json_string: String) -> SimulationState` (restauration), `update(cycle: int) -> void` (avance d’un cycle). |
 | **Effets de bord** | Mutation des champs `organisms`, `environment`, `config`, `save_format_version`. |
 | **Erreurs possibles** | Format non compréhensible → refus de la sauvegarde, message d’avertissement ; champs manquants obligatoires → restauration avortée ; version moteur incompatible → blocage, option « Forcer ». |
-| **Invariants garantis** | Après restauration, l’état reproduit exactement (y compris RNG) si format compatible. |
+| **Invariants garantis** | Après restauration, l’état reproduit exactement si format compatible (aucun état RNG persistant avec la stratégie Option 2). |
 
 ---
 
@@ -245,7 +245,7 @@ for cycle in 1..N:
 | MovementSystem | Déplacement, limites monde, distance, coût, compteurs direction |
 | EnergySystem | Gains, maintenance, déplacement, bilan, mortalité énergétique |
 | SimulationEngine | Orchestration du cycle, phases, lecture/écriture état |
-| RandomService | Tirages, événements identifiables, état RNG |
+| RandomService | Tirages, événements identifiables (pas d'état RNG persistant, stratégie Option 2) |
 | SimulationState/SaveService | État complet, sauvegarde JSON, restauration |
 
 ---
@@ -283,7 +283,7 @@ func evaluate(candidate: MetabolicReaction, org: Organism, cycle: int) -> float:
     …
 
 # ResourceAllocator
-func resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary) -> Dict:
+func resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary) -> Dictionary:
     …
 
 # MovementSystem
@@ -299,7 +299,7 @@ func run_cycle(initial_state: SimulationState, config: SimulationConfig) -> Simu
     …
 
 # RandomService
-func draw_event(event_type: String, organism_id: int, cycle: int) -> EventInfo:
+func draw_event(event_type: String, organism_id: int, cycle: int) -> Dictionary:
     …
 
 # SimulationState/SaveService

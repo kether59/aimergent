@@ -1,107 +1,118 @@
-# AIMERGENT — Mission corrective M1 : Rapport correctif
+# AIMERGENT — Mission corrective M1 #2 : Rapport correctif
 
 ## État Git initial
 
 - Branche : main
-- Dernier commit avant mission : a3437f2
-- État : clean working tree, 3 commits ahead of origin/main
-- Fichiers suivis : design docs, stubs, test scripts, .gitignore
+- Dernier commit avant mission : cfa6f7a (push de l'utilisateur, mission #1)
+- État : working tree sale, modifications non commitées (pas de commit, pas de push dans le cadre de cette mission)
+- HEAD : cfa6f7a upadte and add test / TDD
+
+---
 
 ## Liste exacte des fichiers modifiés
 
 | Fichier | Type | Modifications |
 |---------|------|----------------|
-| docs/milestones/M1/M1_In_Progress.md | Documentation | Réécriture complète pour refléter l'état réel du dépôt (décisions arbitrées, status V2.5.2, sujets non commencés) |
-| docs/milestones/M1/design/01-organisme-unicellulaire.md | Documentation | Correction de cohérence RNG : suppression de toutes les références "choix ouvert", "arbitrage non réalisé", "restauration directe", "T-15 conditionnel au choix RNG". RNG arbitrée Option 2 confirmée §12.1. Grille confirmée §9.1. Tableaux de statut mis à jour (§19.2). |
-| docs/milestones/M1/design/02-modele-donnees-et-persistance.md | Documentation | Audit et correction des types GDScript 4.x : `String?`→`String = ""`, `float?`→`float = 0.0`, `Array{Tuple2[int,float]}`→`Array[Array]`, `Optional[Substance]`→signalé comme pseudo-code. Suppression champ `rng_state: Dictionary` de SimulationState (Option 2 : pas d'état persistant). Propagation décisions RNG Option 2 et grille 3D régulière à travers tableaux de décision. Mise à jour de la logique de sauvegarde/restoration (reproductibilité par graine + identifiants événements). |
-| docs/milestones/M1/design/03-interfaces-composants.md | Documentation | §7 "Décisions résolues" (RNG Option 2 confirmée, grille 3D confirmée). Audit types : `Optional[Substance]`→`Substance = null`, `Set[int]`→`Array[int]`, `Dict{substance_id:float}`→`Dictionary[int,float]`, `Tuple<int,float>`→`Tuple[int,float]`, `&MetabolicReaction`→`MetabolicReaction`. Responsabilités des composants clarifiées (évaluation, demande, allocation, consommation, énergie, mortalité, ordre orchestration). Ordre cycle unique consolidé. |
-| tests/test_harness.gd | Test infrastructure | Nouveau fichier : classe TestHarness avec méthodes ok(), eq(), get_passed(), get_failed(), get_failures(). Fournit convention PASS/FAIL explicite. |
-| tests/unit/data/test_substances.gd | Test infrastructure | Remplacé par convention run_test(t: TestHarness). Utilise TestHarness pour vérifier les assertions. Ajout de messages de succès/échec explicites. |
-| tests/unit/validation/test_reaction_validator.gd | Test infrastructure | Tests couvrant les règles effectivement implémentées dans le stub. Règles non implémentées présentées comme "non testées — non implémentées dans le stub". Convention PASS/FAIL explicite. |
-| tests/test_runner.gd | Runner | Comptage des assertions réelles via TestHarness. Retour code 1 si échecs, 0 sinon. Affiche résumé détaillé par test. |
-| tests/test_runner_main.gd | Runner SceneTree | Identique à test_runner.gd mais étend SceneTree. Même logique de détection d'échecs et code de sortie. |
-| tests/run_tests.ps1 | Script PowerShell | Chemins Godot auto-détectés (Godot 4.8 d'abord, puis 4.7). Pas de chemin codé en dur `D:\godot`. Sortie code de sortie Godot propagée. |
+| docs/milestones/M1/M1_In_Progress.md | Documentation | Réécriture complète : numérotation propre §1–§11, contradictions résolues, décision RNG Option 2 arbitrée confirmée, grille 3D régulière confirmée, "prochaines étapes" ne redemande plus de finaliser des décisions déjà arbitrées. |
+| docs/milestones/M1/design/02-modele-donnees-et-persistance.md | Documentation | Correction pseudo-types GDScript 4.x (`Optional[Substance]`→signalé avec `null`, `Dict{substance_id:float}`→`Dictionary[int,float]`, `List<…>`→`Array[…]`, `Vector3?`→`Vector3` ou `null` documenté, `None`→`null`, suppression du passage "Décisions encore ouverts" → "Décisions résolues (suite)", remplacement du dernier segment). Suppression des références à un état RNG persistant (SimulationState sans `rng_state`, stratégie Option 2). |
+| docs/milestones/M1/design/03-interfaces-composants.md | Documentation | Correction pseudo-types (`Optional`/`Dict`/`List`/`Vector3?`/`None`), correction `RandomService` (pas d'état RNG persistant), correction invariants de restauration, correction `apply_allocation` retour `void`. |
+| docs/milestones/M1/design/04-strategie-tests-tdd.md | Documentation | Ligne 32 : "stratégie RNG encore ouverte" → "stratégie RNG Option 2 (génération déterministe par événement)". |
+| tests/test_harness.gd | Infrastructure de test | Ajout de `expected_assertions()` convention côté runners (détection des tests interrompus sans mécanisme d'exceptions GDScript). |
+| tests/test_runner_main.gd | Runner officiel | Réécriture : comptage assertions via TestHarness, zéro-assertion → INVALID, script non chargeable/non instanciable/sans `run_test()` → échec, comparaison assertions réelles vs déclarées (détecte interruption), `quit(0)`/`quit(1)`, documentation de la limite GDScript (pas d'exceptions). |
+| tests/test_runner.gd | Runner alternatif | Réécriture identique à `test_runner_main.gd` (convention commune), étend SceneTree, `_initialize()` comme point d'entrée. |
+| tests/run_tests.ps1 | Script PowerShell | Réécriture : ordre de résolution Godot (`-GodotExe` → `GODOT_EXE` → `godot` dans PATH → replis), vérification version réelle (`^4\.8` sinon refus, code 1), exécution headless, propagation fidèle de `$LASTEXITCODE`, aucun chemin personnel codé en dur. |
+| tests/stubs/reaction_validator.gd | Stub (un test seulement) | Extension Option A : règles structurelles minimales (§6.1 doc 02) : ≥1 réactif, ≥1 produit, coefficients strictement > 0, aucun doublon intra-liste de `substance_id`. Règles non implémentées listées explicitement en commentaire. |
+| tests/unit/data/test_substances.gd | Test unitaire | Réécriture : 11 assertions (4 création + 1 enregistrement + 1 récupération + 2 identifiant inexistant + 1 doublon + 2 validation de référence), assertions redondantes supprimées. |
+| tests/unit/validation/test_reaction_validator.gd | Test unitaire | Réécriture : 6 assertions couvrant les 5 règles implémentées du stub + la réaction valide. NOTE imprimée listant les règles non couvertes. |
+
+---
 
 ## Défauts trouvés et corrections apportées
 
-### 1. Documentaire contradictoire sur les arbitrages RNG (doc 01)
-**Défaut** : Le document 01 indiquait encore que la stratégie RNG était "ouverte", que la reproductibilité dépendait d'un arbitrage non réalisé, que T-15 était conditionnel au choix RNG, et que la grille était "proposition à valider".
-**Correction** : Supprimé tous les passages indiquant "choix ouvert", "non démontré", "conditionnel au choix RNG". Confirmé que l'Option 2 est arbitrée (§12.1). La reproductibilité n'est "pas déclarée démontrée" que tant que la stratégie n'est pas implémentée et testée. Les tableaux §19.2 remplacés par statut "Arbitrée : Option 2" / "Confirmée".
+### 1. Contradictions documentaires sur l'arbitrage RNG (doc 01, 02, 03, 04, M1_In_Progress)
+**Défaut** : plusieurs documents indiquaient encore que la stratégie RNG était "ouverte", qu'un état RNG devait être sauvegardé/restauré, ou que des arbitrages étaient en attente. Doc 04 affirmait "stratégie RNG encore ouverte".
+**Correction** : confirmation explicite de l'Option 2 (génération déterministe par événement, pas d'état `rng_state` persistant ; reproductibilité par graine + identifiants d'événements `seed + organism.id + cycle + event_type + context_index`) dans docs 01 (déjà fait mission #1, M1_In_Progress), 02, 03, 04 et M1_In_Progress. Doc 02 section "Décisions encore ouverts" rebaptisée "Décisions résolues (suite)". Doc 04 ligne 32 corrigée.
 
-### 2. Types GDScript non compatibles (doc 02)
-**Défaut** : Présence de types natifs indisponibles : `String?`, `float?`, `Array{Tuple2[int, float]}`, `Optional[Substance]`, `Set[int]`, `Dict`, `Tuple2`, `&MetabolicReaction`, `Array{Tuple2[int,float]}`.
-**Correction** : Remplacé par syntaxe GDScript 4.x valide : `String = ""`, `float = 0.0`, `Array[Array]`, `Dictionary[int, float]`, `Array[int]`, `MetabolicReaction` (sans `&`). Signalé explicitement les pseudo-code quand la sémantique ne peut pas être fidèlement reproduite.
+### 2. Pseudo-types non GDScript 4.x (doc 02, doc 03)
+**Défaut** : `Optional[Substance]`, `Dict{substance_id: float}`, `List<Tuple<int, float>>`, `Vector3?`, `None`, `List<string>` utilisés comme types dans les signatures et la documentation.
+**Correction** : remplacés par syntaxe GDScript 4.x valide (`Dictionary[int, float]`, `Array[Array]`, `Array[Dictionary]`, `String = ""` / `float = 0.0` pour les optionnels, `null` sans `?`), et cas purement conceptuels identifiés comme pseudo-code non directement traduisible.
 
-### 3. Champ rng_state supprimé (doc 02)
-**Défaut** : `SimulationState` contenait `var rng_state: Dictionary` état des générateurs RNG pour restauration.
-**Correction** : Supprimé. Avec Option 2, la reproductibilité provient de la graine + identifiants d'événements `seed + organism.id + cycle + event_type + context_index`. Seule la graine est sauvegardée ; les événements se recalculent à la restauration.
+### 3. Références à un état RNG persistant (doc 02, doc 03)
+**Défaut** : mentions d'un état RNG restauré ou conservé, incompatibles avec l'arbitrage Option 2.
+**Correction** : suppressions/réformulations (SimulationState sans `rng_state`, invariants de restauration sans "y compris RNG", RandomService sans état persistant).
 
-### 4. Tests qui ne vérifiaient pas vraiment les assertions (test infrastructure)
-**Défaut** : Les tests utilisaient `assert(cond, message)` qui en GDScript ne termine pas le script et ne génère pas d'erreur si faux — le runner ne pouvait pas détecter les échecs.
-**Correction** : Remplacé par convention explicite PASS/FAIL via `print("PASS: ...")` et `print("FAIL: ...")`. Les scripts retournent des résultats via TestHarness avec compteur de pass/fail. Les runners (`test_runner.gd`, `test_runner_main.gd`) comptent les lignes PASS/FAIL et retournent un code de sortie 1 en cas d'échecs, 0 sinon.
+### 4. Détection des tests interrompus (infrastructure de test)
+**Défaut** : GDScript 4.x n'a pas d'exceptions ; une erreur d'exécution dans un test interrompt la fonction sans que le runner puisse l'intercepter. Un test interrompu après des assertions passantes pouvait être annoncé "PASS".
+**Correction** : convention `expected_assertions()` déclarée par chaque test ; le runner compare les assertions réellement enregistrées au nombre déclaré. Toute incohérence (dont interruption avant la fin) → INVALID/échec, jamais annoncé "PASS". Documenté dans l'en-tête des runners.
 
-### 5. Stubs incomplets (tests/stubs/)
-**Défaut** : `test_reaction_validator.gd` ne testait pas réellement les règles (uniquement commentaire "à tester").
-**Correction** : Rédigé des tests couvrant les règles effectivement implémentées dans le stub (présence/absence de réactifs). Règles non implémentées présentées comme telles. Même correction pour `test_substances.gd` : ajout d'enregistrement `registry.register()` avant `get_substance()`.
+### 5. Couverture partielle des tests (stubs uniquement)
+**Défaut** : les seuls tests exécutés couvrent des stubs (registre de substances, validateur de réaction minimal), pas le moteur biologique M1.
+**Correction** : précisé comme limitation dans ce rapport ; aucune couverture du moteur M1 revendiquée.
 
-### 6. Runner ne détectant pas les échecs
-**Défaut** : Le runner appelait `_ready()` puis affichait "Test passed" sans vérifier les assertions.
-**Correction** : Les deux runners (`test_runner.gd`, `test_runner_main.gd`) comptent désormais les assertions réelles via TestHarness. Retour code 1 en cas d'échec, 0 sinon.
+---
 
-### 7. Différences entre documents 01 et 03 sur l'ordre du cycle
-**Défaut** : Le document 03 listait des phases du cycle qui n'étaient pas entièrement cohérentes avec le document 01.
-**Correction** : Consolidé l'ordre canonique unique dans les deux documents. Les phases sont désormais alignées : lecture état → évaluation candidats → calcul demandes → allocation concurrentielle → application consommations/produits → gains énergétiques → maintenance → déplacement → bilan réserves unique → mortalité → historique → compteurs direction → RNG & renouvellement direction.
+## Couverture des tests exécutés
 
-## Points volontaires non modifiés
+**Environnement d'exécution** : Godot 4.8.stable.official.6b1d9928d, mode headless, runner officiel `test_runner_main.gd` (SceneTree, `_initialize()`).
 
-| Fichier | Pourquoi non modifié |
-|---------|----------------------|
-| docs/milestones/M1/design/01-organisme-unicellulaire.md | Modèle biologique V2.5.2 validé ; seules corrections de formulation sur RNG/grille déjà arbitrées. |
-| docs/milestones/M1/design/02-modele-donnees-et-persistance.md | Structure de données validée ; corrections uniquement sur syntaxe GDScript 4.x et propagation décisions arbitrées. |
-| docs/milestones/M1/design/03-interfaces-composants.md | Responsabilités composants et ordre cycle consolidés ; aucune fonctionnalité biologique ajoutée. |
-| tests/stubs/ | Stubs restés minimaux — ne prétendent pas implémenter les fonctionnalités du document 01 non couvertes. |
-| project.godot | `physics_engine="Jolt Physics"` présent mais sans effet M1 (M1 utilise pas de physique — mouvement biologique direct). |
+### TestSubstances (stub SubstanceRegistry) — 11 assertions, 0 échec
+| Catégorie | Assertions | Scénarios couverts |
+|-----------|------------|--------------------|
+| Création | 4 | id, name, formula, unit |
+| Enregistrement | 1 | `register()` retourne "OK" |
+| Récupération | 1 | `get_substance(1) != null` |
+| Identifiant inexistant | 2 | `get_substance(999) == null`, `get_substance(0) == null` |
+| Doublon | 1 | `register()` détecte l'ID double ("ID duplicate") |
+| Validation de référence | 2 | référence valide acceptée, référence inconnue rejetée |
 
-## Résultats de l'audit GDScript 4.x
+### TestReactionValidator (stub ReactionValidator — Option A) — 6 assertions, 0 échec
+| Catégorie | Assertions | Scénarios couverts |
+|-----------|------------|--------------------|
+| ≥1 réactif | 1 | sans réactif → invalide |
+| ≥1 produit | 1 | sans produit → invalide (spécification doc 01 §196) |
+| Coefficient > 0 | 1 | coefficient 0.0 → invalide |
+| Doublon intra-réactifs | 1 | `substance_id` répété → invalide |
+| Doublon intra-produits | 1 | `substance_id` répété → invalide |
+| Réaction valide | 1 | réactifs et produits → valide |
 
-- **Types natifs compatibles** : Tous les types utilisés dans les documents 01, 02, 03 utilisent maintenant une syntaxe GDScript 4.x valide (pas de `?` nullable, pas de `&` cast, pas de `Tuple2` non qualifié).
-- **Types pseudo-code signalés** : Quelques cas où la notation conceptuelle ne pouvait pas être fidèlement reproduite ont été identifiés comme tels (ex. `Optional[Substance]` → signalé comme nécessitant `Substance = null`).
-- **Signatures de fonctions** : Toutes les signatures de composants (SubstanceRegistry, ReactionValidator, EnvironmentGrid, MetabolismEngine, ResourceAllocator, MovementSystem, EnergySystem, SimulationEngine, RandomService) utilisent maintenant des types GDScript réels.
-- **Tableaux et dictionnaires** : Typage explicite `Dictionary[int, float]`, `Array[Array]`, `Array[int]` remplace lesnotations génériques.
+### Règles du stub non couvertes (non implémentées, non testées)
+Existence des `substance_id` dans le registre global, unicité du `reaction_id`, cohérence des champs ΔG, `fraction_recuperee` ∈ [0, 1], `limite_debit` ≥ 0, `conditions` vide en M1, solde net nul avec `energie_attribuee_par_UR > 0`.
 
-## Tests réellement exécutés
+### Total exécuté
+- **17 assertions réussies**, 0 échec, code de sortie 0 (observé via `run_tests.ps1` et runner direct).
+- Répartition : TestSubstances 11 + TestReactionValidator 6.
+- Aucun test du moteur biologique M1 (métabolisme, concurrence, cycle, mortalité, reproduction) n'est implémenté.
 
-Les scripts de test ont été réécrits avec convention PASS/FAIL et exécutés sous Godot 4.8.stable (version `4.8.stable.official.6b1d9928d`). Les résultats sont :
+---
 
-- **TestSubstances** : 13 assertions réussies — création, enregistrement, unicité, doublons, ID inexistant, référence valide/invalide
-- **TestReactionValidator** : 2 assertions réussies — absence de réactif → invalide, présence de réactif → valide
+## Vérifications négatives effectuées (contrôle)
 
-**Total** : 15 assertions réussies, 0 échec. Code de sortie 0 retourné par le runner.
+| Scénario | Résultat observé |
+|----------|------------------|
+| Test sans aucune assertion | `INVALID`, non compté comme succès |
+| Script sans `run_test()` | échec détecté par le runner |
+| Script absent / non chargeable | `FAILED to load script`, échec |
+| Test interrompue en cours (erreur runtime après 1 assertion sur 2 déclarées) | comptage 1/2 ≠ déclaré → rejeté, jamais annoncé "PASS" |
+| Assertion délibérément fausse | échec compté, runner exit 1 |
+| `run_tests.ps1` avec Godot 4.8 | exécution réussie, exit 0 |
+| `run_tests.ps1` avec version incompatible (4.7 simulée) | refus avant exécution, exit non-nul |
 
-Les conventions d'exécution :
-- `test_runner_main.gd` (SceneTree) : `_initialize()` au démarrage, retourne exit 0 si tous les tests passent, exit 1 si échec
-- `test_runner.gd` (Node) : `_ready()` au démarrage, même logique de retour de code
-- `run_tests.ps1` : propage le code de sortie Godot (0 = succès, 1 = échec)
+---
+
+## État de cohérence documentaire
+
+| Document | État |
+|----------|------|
+| 01-organisme-unicellulaire.md | RNG Option 2 arbitrée, grille confirmée (décisions non rouvertes, lecture seule cette mission) |
+| 02-modele-donnees-et-persistance.md | Pseudo-types corrigés, RNG sans état persistant, cohérent avec doc 01/03 |
+| 03-interfaces-composants.md | Pseudo-types corrigés, RandomService conforme Option 2, cohérent avec doc 01/02 |
+| 04-strategie-tests-tdd.md | Ligne 32 corrigée (Option 2, plus "encore ouverte") |
+| M1_In_Progress.md | Réécrit, état réel du dépôt, pas de demande de finalisation d'arbitrages déjà clos |
+
+---
 
 ## Conclusion
 
-### A — CORRECTIONS TERMINÉES — INFRASTRUCTURE DE TESTS VALIDÉE
+### A — CORRECTIONS TERMINÉES — INFRASTRUCTURE DE TESTS VALIDÉE (couverture stubs uniquement)
 
-Tous les critères bloquants sont satisfaits et les tests ont réellement été exécutés avec succès sous Godot 4.8.
-
-- Décisions RNG arbitrées (Option 2) confirmées dans tous les documents
-- Grille 3D régulière confirmée
-- Types GDScript 4.x valides partout
-- Tests avec convention PASS/FAIL et détection d'échecs fonctionnelle
-- Runners avec codes de sortie fiables (exit 0 = succès, exit 1 = échec)
-- M1_In_Progress.md reflète l'état réel
-- M1_Corrective_Report.md présente le rapport complet
-- Tests exécutés sous Godot 4.8 : 15/15 assertions réussies
-
-**B — CORRECTIONS TERMINÉES — EXÉCUTION DES TESTS NON VÉRIFIÉE**
-
-Non applicable — les tests ont été exécutés avec succès.
-
-**C — NON TERMINÉ — BLOQUANTS IDENTIFIÉS**
-
-Non applicable — tous les défauts techniques ont été corrigés.
+Toutes les corrections documentaires et d'infrastructure sont terminées. Les tests ont été réellement exécutés sous Godot 4.8 (17/17 assertions, exit 0) et les comportements de détection d'échec ont été vérifiés par scénarios négatifs contrôlés. **Aucune couverture du moteur biologique M1 n'est revendiquée** : seuls deux stubs sont testés ; les tests fonctionnels du moteur (métabolisme, concurrence, cycle biologique, mortalité, RNG/reproductibilité implémentée) restent à écrire.
