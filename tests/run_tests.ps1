@@ -2,11 +2,12 @@
 # Usage depuis la racine du dépôt : powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1
 # Chemin Godot configurable : paramètre -GodotExe ou variable d'environnement GODOT_EXE.
 #
-# Ordre de résolution de l'exécutable Godot console :
-#   1. Paramètre -GodotExe
-#   2. Variable d'environnement GODOT_EXE
-#   3. Commande `godot` présente dans le PATH
-#   4. Emplacements d'installation courants (repli « best effort », non requis)
+# Ordre de résolution de l'exécutable Godot console (uniquement) :
+#   1. Paramètre explicite -GodotExe (chemin vérifié ; introuvable → échec) ;
+#   2. Variable d'environnement GODOT_EXE (chemin vérifié ; introuvable → échec) ;
+#   3. Commande `godot` présente dans le PATH.
+# Aucun emplacement d'installation par défaut ni chemin personnel n'est
+# utilisé comme repli.
 #
 # Le script vérifie la version réelle du moteur avant d'exécuter les tests
 # (le projet déclare 4.8 dans project.godot, config/features) et refuse une
@@ -17,21 +18,31 @@ param(
     [string]$GodotExe = ""
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 $ResolvedExe = $null
 
-# 1. Paramètre explicite
-if ($GodotExe -ne "" -and (Test-Path $GodotExe)) {
-    $ResolvedExe = $GodotExe
+# 1. Paramètre explicite : chemin vérifié ; introuvable → échec immédiat.
+if ($GodotExe -ne "") {
+    if (Test-Path $GodotExe) {
+        $ResolvedExe = $GodotExe
+    } else {
+        Write-Host "Paramètre -GodotExe : chemin introuvable : $GodotExe" -ForegroundColor Red
+        exit 1
+    }
 }
 
-# 2. Variable d'environnement GODOT_EXE
-if (-not $ResolvedExe -and $env:GODOT_EXE -and (Test-Path $env:GODOT_EXE)) {
-    $ResolvedExe = $env:GODOT_EXE
+# 2. Variable d'environnement GODOT_EXE : chemin vérifié ; introuvable → échec immédiat.
+if (-not $ResolvedExe -and $env:GODOT_EXE) {
+    if (Test-Path $env:GODOT_EXE) {
+        $ResolvedExe = $env:GODOT_EXE
+    } else {
+        Write-Host "Variable d'environnement GODOT_EXE : chemin introuvable : $($env:GODOT_EXE)" -ForegroundColor Red
+        exit 1
+    }
 }
 
-# 3. Commande `godot` dans le PATH
+# 3. Commande `godot` dans le PATH.
 if (-not $ResolvedExe) {
     $cmd = Get-Command -Name "godot" -ErrorAction SilentlyContinue
     if ($cmd) {
@@ -39,23 +50,8 @@ if (-not $ResolvedExe) {
     }
 }
 
-# 4. Emplacements d'installation courants (repli, non requis)
 if (-not $ResolvedExe) {
-    $SearchPaths = @(
-        "$env:LOCALAPPDATA\Programs\Godot\Godot_v4.8-stable_win64_console.exe",
-        "$env:ProgramFiles\Godot\Godot_v4.8-stable_win64_console.exe",
-        "D:\godot\Godot_v4.8-stable_win64_console.exe"
-    )
-    foreach ($p in $SearchPaths) {
-        if ($p -and (Test-Path $p)) {
-            $ResolvedExe = $p
-            break
-        }
-    }
-}
-
-if (-not $ResolvedExe) {
-    Write-Error "Aucun exécutable Godot console trouvé. Passez -GodotExe, définissez GODOT_EXE, ou placez Godot 4.8 dans le PATH."
+    Write-Host "Aucun exécutable Godot trouvé. Passez -GodotExe, définissez GODOT_EXE, ou placez Godot 4.8 dans le PATH." -ForegroundColor Red
     exit 1
 }
 
@@ -64,7 +60,7 @@ $ProjectDir = Split-Path -Parent $PSScriptRoot
 # Vérification de la version réelle du moteur avant exécution.
 $VersionOutput = (& $ResolvedExe --version | Out-String).Trim()
 if (-not ($VersionOutput -match "^4\.8")) {
-    Write-Error "Version Godot incompatible : '$VersionOutput'. Le projet déclare 4.8 (project.godot config/features)."
+    Write-Host "Version Godot incompatible : '$VersionOutput'. Le projet déclare 4.8 (project.godot config/features)." -ForegroundColor Red
     exit 1
 }
 

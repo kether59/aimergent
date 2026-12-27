@@ -20,7 +20,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Enregistrer les substances, garantir l’unicité des ID, fournir les définitions aux autres composants. |
-| **Données reçues** | `substance_id: int`, `name: String`, `formula: String?`, `unit: String = "UQS"` |
+| **Données reçues** | `substance_id: int`, `name: String`, `formula: String = ""`, `unit: String = "UQS"` |
 | **Données retournées** | Rien (mutation interne du registre). |
 | **Dépendances autorisées** | Lecture seule du registre ; accès aux autres structures via ID. |
 | **Dépendances interdites** | Stocker les stocks environnementaux. |
@@ -62,7 +62,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Examiner les réactions candidates, calculer les avancements maximaux, produire les demandes, recevoir allocations, calculer produits et gains énergétiques. |
-| **Données reçues** | `reaction_id`, `reactants`, `products`, `delta_g_reaction?`, `delta_g_type?`, `delta_g_conditions?`, `energie_attribuee_par_UR`, `fraction_recuperee`, `limite_debit`, `organism`, `cycle`. |
+| **Données reçues** | `reaction_id`, `reactants`, `products`, `has_delta_g_reaction`, `delta_g_reaction`, `delta_g_type`, `delta_g_conditions`, `energie_attribuee_par_UR`, `fraction_recuperee`, `limite_debit`, `organism`, `cycle`. |
 | **Données retournées** | `ξ_effectif`, `demande_i,r,s`, `produits`, `E_récupérée`, `E_dépensée`, `réserves_finales`. |
 | **Dépendances autorisées** | `Substance`, `MetabolicReaction`, `Organism`, `Cell`, `Environment`, `SimulationConfig`. |
 | **Dépendances interdites** | Modifier directement les stocks de l’environnement pendant le calcul. |

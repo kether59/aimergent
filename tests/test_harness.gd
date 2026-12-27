@@ -4,7 +4,12 @@
 # Les runners (test_runner.gd, test_runner_main.gd) utilisent cet objet pour
 # compter réellement les assertions réussies et échouées.
 #
-# Convention : chaque test expose une méthode `run_test(t: TestHarness) -> void`.
+# Convention (obligatoire) : chaque test expose une méthode
+# `run_test(t: TestHarness) -> void` ET une méthode
+# `expected_assertions() -> int` déclarant le nombre d'assertions qu'il doit
+# enregistrer lors de son déroulé complet. Les runners comparent ce nombre
+# aux assertions réellement enregistrées ; tout écart (dont interruption
+# avant la fin) rend le test invalide.
 
 class_name TestHarness
 extends RefCounted
@@ -12,7 +17,6 @@ extends RefCounted
 var _passed: int = 0
 var _failed: int = 0
 var _failures: Array[String] = []
-var _total_assertions: int = 0
 
 
 func ok(condition: bool, label: String) -> void:

@@ -1,33 +1,39 @@
 # AIMERGENT — Runner SceneTree principal pour les tests headless.
 # Usage : Godot --headless --path <projet> --script res://tests/test_runner_main.gd
 #
-# Runner officiel des tests M1 (le runner Node test_runner.gd applique la
+# Runner officiel des tests M1 (le runner test_runner.gd applique la
 # même convention pour un usage avec une scène).
 #
-# Convention : chaque test expose `run_test(t: TestHarness)` ET déclare
-# `func expected_assertions() -> int` (nombre d'assertions prévues par son
-# déroulé complet). Le runner compare ce nombre aux assertions réellement
-# enregistrées.
+# Convention (obligatoire pour chaque test) :
+#   - le test expose `run_test(t: TestHarness)` ;
+#   - le test expose `expected_assertions() -> int` (nombre d'assertions
+#     prévues par son déroulé complet) ; la valeur doit être un entier > 0.
+#
 # Garanties du runner :
 #   - les assertions réelles sont comptées via TestHarness (pass/fail) ;
 #   - un script impossible à charger est un échec ;
 #   - un script non instanciable est un échec ;
-#   - un script sans méthode run_test() est un échec ;
-#   - un test sans aucune assertion est invalide (échec) ;
+#   - un test sans méthode run_test() est un échec ;
+#   - un test sans méthode expected_assertions() est un échec (la
+#     vérification du nombre attendu ne peut jamais être désactivée
+#     implicitement lorsque la méthode est absente) ;
+#   - un test dont expected_assertions() ne retourne pas un int > 0 est un
+#     échec ;
+#   - un test qui n'enregistre aucune assertion est invalide (échec) ;
 #   - un test dont le nombre d'assertions enregistrées diffère du nombre
-#     déclaré est invalide (échec) — c'est le seul mécanisme fiable pour
-#     détecter un test interrompu en cours d'exécution ;
+#     déclaré est invalide (échec) ;
+#   - un test avec au moins une assertion en échec est un échec ;
 #   - le code de sortie est 0 uniquement si aucun échec, 1 sinon.
 #
 # Limite documentée : GDScript 4.x n'a pas de mécanisme d'exceptions. Une
 # erreur d'exécution dans un test interrompt la fonction en cours ; les
-# assertions déjà enregistrées restent comptées. Sans exceptions, le runner
-# ne peut pas intercepter l'erreur directement : c'est la comparaison
-# assertions enregistrées vs EXPECTED_ASSERTIONS qui rejette un test
-# interrompu (comptage inférieur au déclaré) — jamais annoncé « réussi ».
-#
-# Note : pour un script étendant SceneTree, le point d'entrée est _initialize()
-# (et _ready() n'est pas appelé sur SceneTree).
+# assertions déjà enregistrées restent comptées. La comparaison des
+# compteurs ne peut donc détecter qu'un test dont l'exécution s'est
+# arrêtée AVANT d'avoir enregistré le nombre déclaré d'assertions
+# (total != declared). Elle ne peut pas détecter une erreur runtime qui
+# survient APRÈS l'enregistrement de toutes les assertions déclarées
+# (le compteur correspond déjà au déclaré) ; c'est la limite de cette
+# approche et elle est documentée ici, pas dans les tests.
 
 extends SceneTree
 
@@ -63,36 +69,52 @@ func run_tests() -> void:
 			_total_failed += 1
 			_failed_tests.append(test_name)
 			continue
-		var harness = TestHarness.new()
 		var instance = script.new()
-		if instance.has_method("run_test"):
-			instance.run_test(harness)
-			var total: int = harness.get_total()
-			var expected_from_test: int = -1
-			if instance.has_method("expected_assertions"):
-				expected_from_test = instance.expected_assertions()
-			var declared_ok: bool = (expected_from_test < 0) or (total == expected_from_test)
-			if total == 0 or not declared_ok:
-				var msg: String = "n'a enregistré aucune assertion ou le compte ne correspond pas au déclaré (" + str(total) + " / " + str(expected_from_test) + ")"
-				print("INVALID: " + test_name + " " + msg)
-				_total_failed += 1
-				_failed_tests.append(test_name)
-				continue
-			var p: int = harness.get_passed()
-			var f: int = harness.get_failed()
-			_total_passed += p
-			_total_failed += f
-			if f > 0:
-				print("FAIL: " + test_name + " (" + str(f) + " échec(s))")
-				for failure in harness.get_failures():
-					print("  - " + failure)
-				_failed_tests.append(test_name)
-			else:
-				print("PASS: " + test_name + " (" + str(p) + " assertion(s))")
-		else:
+		if not instance.has_method("run_test"):
 			print("ERROR: " + test_name + " n'expose pas run_test()")
 			_total_failed += 1
 			_failed_tests.append(test_name)
+			continue
+		if not instance.has_method("expected_assertions"):
+			print("ERROR: " + test_name + " n'expose pas expected_assertions()")
+			_total_failed += 1
+			_failed_tests.append(test_name)
+			continue
+		var declared: Variant = instance.expected_assertions()
+		if typeof(declared) != TYPE_INT:
+			print("ERROR: " + test_name + " expected_assertions() doit retourner un int")
+			_total_failed += 1
+			_failed_tests.append(test_name)
+			continue
+		if declared <= 0:
+			print("ERROR: " + test_name + " a déclaré un nombre attendu d'assertions <= 0 : " + str(declared))
+			_total_failed += 1
+			_failed_tests.append(test_name)
+			continue
+		var harness = TestHarness.new()
+		instance.run_test(harness)
+		var total: int = harness.get_total()
+		if total == 0:
+			print("INVALID: " + test_name + " n'a enregistré aucune assertion")
+			_total_failed += 1
+			_failed_tests.append(test_name)
+			continue
+		if total != declared:
+			print("INVALID: " + test_name + " n'a enregistré " + str(total) + " assertion(s) mais a déclaré " + str(declared) + " (interruption ou erreur runtime)")
+			_total_failed += 1
+			_failed_tests.append(test_name)
+			continue
+		var p: int = harness.get_passed()
+		var f: int = harness.get_failed()
+		_total_passed += p
+		_total_failed += f
+		if f > 0:
+			print("FAIL: " + test_name + " (" + str(f) + " échec(s))")
+			for failure in harness.get_failures():
+				print("  - " + failure)
+			_failed_tests.append(test_name)
+		else:
+			print("PASS: " + test_name + " (" + str(p) + " assertion(s))")
 
 	print("Résumé: " + str(_total_passed) + " assertion(s) réussie(s), " + str(_total_failed) + " assertion(s)/test(s) échouée(s)")
 	if _failed_tests.size() > 0:

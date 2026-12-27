@@ -13,7 +13,7 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | Objet | Description | Champs clés |
 |-------|-------------|------------|
 | **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
-| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
+| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
 | **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
 | **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : UQS) |
 | **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
@@ -106,7 +106,12 @@ var reactants: Array[Array]
 var products: Array[Array]
 
 # Variation d'énergie libre de Gibbs de référence (optionnel).
-# Si présent, delta_g_type et (le cas échéant) delta_g_conditions doivent l'être aussi.
+# GDScript 4.x n'a pas de type nullable : la présence est explicitée par
+# `has_delta_g_reaction`. `delta_g_reaction = 0.0` ne signifie PAS « absent » :
+# ΔG peut valoir réellement zéro ; seul `has_delta_g_reaction == false` signifie
+# « valeur absente ». Si présent (true), delta_g_type et (le cas échéant)
+# delta_g_conditions doivent l'être aussi.
+var has_delta_g_reaction: bool = false
 var delta_g_reaction: float = 0.0
 
 # Nature de delta_g_reaction.
@@ -235,8 +240,9 @@ var engine_version: String = "AIMERGENT-M1"
 | `unit` | `String` | "UQS" | Unité abstraite de quantité (§4.2 conception M1). |
 | `reaction_id` | `int` | — | Unique par configuration. |
 | `coefficient` | `float` | — | Strictement positif (>0). |
-| `delta_g_reaction` | `float = 0.0` | kJ/mol (référence) | Optionnel (0.0 = absent ; GDScript 4.x n'a pas de type nullable) ; voir règles de typage §5.1.1. |
-| `delta_g_type` | `DeltaGType enum` | — | Obligatoire si `delta_g_reaction` présent. |
+| `has_delta_g_reaction` | `bool = false` | — | Présence explicite de `delta_g_reaction` (`false` = absent, `true` = présent). Voir §3.2. |
+| `delta_g_reaction` | `float = 0.0` | kJ/mol (référence) | Utilisé uniquement si `has_delta_g_reaction == true` ; `0.0` peut être une valeur réelle de ΔG (équilibrage), pas un marqueur d'absence. |
+| `delta_g_type` | `DeltaGType enum` | — | Obligatoire si `has_delta_g_reaction == true`. |
 | `delta_g_conditions` | `String = ""` | — | Obligatoire si `delta_g_type == CONDITIONAL` (chaîne vide = absent). |
 | `energie_attribuee_par_UR` | `float` | UE/UR | ≥ 0 ; négatif invalide. |
 | `fraction_recuperee` | `float` | [0,1] | Sans dimension. |
