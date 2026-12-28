@@ -15,9 +15,9 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
 | **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
 | **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
-| **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : UQS) |
+| **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : quantité comptable en UQS ; absence de clé = 0 UQS ; valeurs finies et ≥ 0 ; substance_id doit exister dans le registre) |
 | **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
-| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array[MetabolicReaction]`, `seed: int` |
+| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array[MetabolicReaction]`, `seed: int`, `initial_stocks: Dictionary[int, Dictionary[int, float]]`, `renewal_rates: Dictionary[int, Dictionary[int, float]]` |
 | **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: Environment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 
 > **Note** : GDScript 4.x n'a pas de types nullables (`String?`, `float?` n'existent pas). Les champs optionnels utilisent une valeur sentinelle documentée (`String = ""`, `float = 0.0`) ; la présence/absence réelle est tranchée par les règles de validation §5.1 et §6.1. Note : pour le champ `delta_g_reaction` du `MetabolicReaction`, la présence est quant à elle explicitée via le booléen `has_delta_g_reaction` (voir §3.2). Les énumérations sont décrites dans la section 4.
@@ -276,7 +276,7 @@ var engine_version: String = "AIMERGENT-M1"
 |-----------|------------------|
 | `Substance` | `id`, `name`, `unit` (après validation du registre) |
 | `MetabolicReaction` | `reaction_id`, `reactants`, `products` (structure figée), `delta_g_type`, `delta_g_conditions` (si présents), `energie_attribuee_par_UR`, `fraction_recuperee`, `limite_debit` |
-| `SimulationConfig` | Tous les champs initiaux (`dt`, `movement_speed`, `movement_cost`, `direction_persistence_cycles`, `maintenance_cost_per_second`, `reserves_initiales`, `reserves_max`, `seed`, `grid`, `reactions`) |
+| `SimulationConfig` | Tous les champs initiaux (`dt`, `movement_speed`, `movement_cost`, `direction_persistence_cycles`, `maintenance_cost_per_second`, `reserves_initiales`, `reserves_max`, `seed`, `grid`, `reactions`, `initial_stocks`, `renewal_rates`) |
 | `Environment` | `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`, structure des `cells` (après initialisation) |
 
 **Responsabilité** : La validation complète de ces structures s'effectue une fois au démarrage (phase d'initialisation) via un validateur de configuration (non inclus dans le périmètre M1 mais attendu). Toute modification post‑validation doit lever une erreur ; aucune correction silencieuse n'est effectuée.
@@ -286,7 +286,7 @@ var engine_version: String = "AIMERGENT-M1"
 | Structure | Champs évolutifs | Qui peut les modifier |
 |-----------|------------------|-----------------------|
 | `Organism` | `position`, `direction`, `direction_cycles_remaining`, `reserves`, `alive` (devient `false` au décès), `cycles_lived` (incrémenté) | Moteur de simulation, à chaque cycle. |
-| `Cell` | `substances` (quantités UQS) | Moteur d'allocation concurrentielle (§9.3) ; modifications atomiques après résolution ξ. |
+| `Cell` | `substances` (quantités UQS) | Moteur d'allocation concurrentielle (§9.3) ; modifications atomiques après résolution ξ. Absence de clé = 0 UQS. Substance_id doit exister dans le registre. Valeurs finies et ≥ 0. Renouvellement via `renew_quantity(cell_id, substance_id, delta)`. |
 | `SimulationState` | `absolute_cycle` | Lors sauvegarde/restoration. |
 
 ### 5.3 Protection des invariants
@@ -307,7 +307,7 @@ var engine_version: String = "AIMERGENT-M1"
 
 ### 6.1 Étapes de validation à l'initialisation
 
-1. **Registre des substances** : chaque `substance_id` référencé dans les réactions doit exister dans le registre global. ID dupliqués → rejet.
+1. **Registre des substances** : chaque `substance_id` référencé dans les réactions doit exister dans le registre global. ID dupliqués → rejet. Chaque `substance_id` de `initial_stocks` et de `renewal_rates` doit aussi exister dans le registre global ; chaque `cell_id` de ces dictionnaires doit exister dans `Environment.cells`.
 2. **Chaque réaction** :
    - Au moins un réactif **et** au moins un produit. Rejet si absent.
    - Coefficients strictement positifs (`> 0`). Rejection sinon.
@@ -323,7 +323,8 @@ var engine_version: String = "AIMERGENT-M1"
    - `limite_debit ≥ 0`. Négatif → rejet.
    - `conditions` liste doit être vide en M1. Non vide → rejet.
 3. **Environment** : contraintes géométriques (§9.1) et numériques (finies, `world_min < world_max`, `grid_origin ≤ world_min`, couverture vérifiée). Tout débordement intermédiaire (`NaN`, `±∞`) → rejet avant simulation.
-4. **SimulationConfig** : vérification de cohérence (ex. `reserves_initiales ≤ reserves_max`, `dt > 0`, etc.).
+4. **SimulationConfig** : vérification de cohérence (ex. `reserves_initiales ≤ reserves_max`, `dt > 0`, etc.) ; `initial_stocks` et `renewal_rates` : quantités/taux finies et ≥ 0 ; `initial_stocks` : quantité absente = 0 UQS ; `renewal_rates` : taux en UQS/cycle, 0 = absence de renouvellement.
+5. **Environment** (données des cellules) : chaque `Cell.substances` : `substance_id` doit exister dans le registre global ; quantité (si présente) finie et ≥ 0 ; absence de clé = 0 UQS.
 
 ### 6.2 Validation pendant l'exécution (invariants)
 
@@ -377,6 +378,8 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
   "engine_version": "AIMERGENT-M1",
   "absolute_cycle": 42,
   "seed": 12345,
+  "initial_stocks": {"<cell_id>": {"<substance_id>": <quantité UQS>}},
+  "renewal_rates": {"<cell_id>": {"<substance_id>": <taux UQS/cycle>}},
   "organisms": [
     {
       "id": 1,
@@ -407,6 +410,12 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
   }
 }
 ```
+
+**Notes de sémantique (charges de sauvegarde)** :
+- Une entrée absente d'un dictionnaire de substances (`Cell.substances`, `initial_stocks`, `renewal_rates`) est équivalente à une quantité nulle / à l'absence de renouvellement ;
+- un `substance_id` absent du registre ou absent d'un dictionnaire de renouvellement est accepté (absence = 0 / pas de renouvellement) ;
+- une quantité négative ou non finie, ou un taux de renouvellement négatif ou non fini, est rejetée à la restauration ;
+- le stock de sortie d'une cellule (`cells[i].substances`) est l'état courant ; `initial_stocks` est la source de l'état initial.
 
 ### 8.1 Comportement attendu face à des formats inconnus/incomplets/incompatibles
 

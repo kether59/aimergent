@@ -48,14 +48,14 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Gérer la grille 3D, déterminer la cellule d’une position, fournir les stocks locaux, appliquer consommations/produits, vérifier invariants. |
-| **Données reçues** | `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`, `cells: Array[Cell]`. |
+| **Données reçues** | `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`, `cells: Array[Cell]`, `renewal_rates: Dictionary[int, Dictionary[int, float]]` (cell_id → substance_id → taux UQS/cycle, absent = 0). |
 | **Données retournées** | `Cell` index d’une position (`cell_index(Vector3) -> int`), dictionnaire local `Cell.substances`. |
 | **Dépendances autorisées** | Registre `Substance`, `Environment`, `Organism` (position). |
 | **Dépendances interdites** | Stocker les produits avant le cycle suivant. |
-| **Opérations** | `cell_for_position(p: Vector3) -> int`, `set_cell_stock(cell: int, substance_id: int, quantity: float)`, `apply_consumption(organism, reaction, cycle) -> void`, `verify_invariants(stocks) -> bool`. |
-| **Effets de bord** | Modification atomique de `Cell.substances`. |
-| **Erreurs possibles** | Position hors volume → clamp, cellule hors range, quantité négative/NaN/∞. |
-| **Invariants garantis** | `quantité_exploitable` dérivée des tolérances ; stock comptable conserve la quantité réelle. |
+| **Opérations** | `cell_for_position(p: Vector3) -> int` ; `get_cell_stock(cell_id: int, substance_id: int) -> float` (absence de substance = 0 UQS) ; `set_cell_stock(cell_id: int, substance_id: int, quantity: float) -> void` (rejette quantité négative/NaN/∞) ; `renew_quantity(cell_id: int, substance_id: int, delta: float) -> void` (applique le renouvellement `delta = renewal_rates[cell_id][substance_id] × cycle_duration`, taux 0 = pas de renouvellement) ; `verify_invariants(stocks) -> bool`. |
+| **Effets de bord** | Modification atomique de `Cell.substances` ; aucun stock négatif ; les produits ne sont disponibles qu'au cycle suivant. |
+| **Erreurs possibles** | Position hors volume → clamp, cellule hors range, quantité négative/NaN/∞, substance inconnue (hors registre) → rejet. |
+| **Invariants garantis** | `quantité_exploitable` dérivée des tolérances ; stock comptable conserve la quantité réelle ; stock ≥ 0, finie, absent = 0 UQS ; substance_id ∈ registre. |
 
 ### D. MetabolismEngine
 
@@ -66,7 +66,7 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `ξ_effectif`, `demande_i,r,s`, `produits`, `E_récupérée`, `E_dépensée`, `réserves_finales`. |
 | **Dépendances autorisées** | `Substance`, `MetabolicReaction`, `Organism`, `Cell`, `Environment`, `SimulationConfig`. |
 | **Dépendances interdites** | Modifier directement les stocks de l’environnement pendant le calcul. |
-| **Opérations** | `evaluate(candidates: Array[Array]) -> Array[Array]`, `allocate(requests: Dictionary[int, float]) -> Dictionary[int, float]`, ... |
+| **Opérations** | `evaluate(candidate: MetabolicReaction, org: Organism, cycle: int) -> float` ; `build_requests(candidate, org, cycle) -> Request` (calcul des demandes à partir du même état initial) ; `allocate(requests: Array[Request], cells: Array[Dictionary[int, float]], initial_stocks: Dictionary) -> allocation_result` (appel au ResourceAllocator pour l'allocation globale proportionnelle) ; `apply_allocation(allocation_result: Dictionary, cells: Array[Dictionary[int, float]]) -> void`. |
 | **Effets de bord** | Résultats temporaires (`_temp_results`) ; pas de mutation des stocks. |
 | **Erreurs possibles** | Réaction sans produit (rejet), `ξ_max` négatif, allocation dépasse `limite_debit`. |
 | **Invariants garantis** | Conservation comptable des réactifs/produits ; bilan énergétique via `E_récupérée − E_dépensée`. |
@@ -76,11 +76,11 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Collecter les demandes, résoudre les concurrences par substance et par cellule, appliquer l’allocation proportionnelle, prendre en compte plusieurs réactions du même organisme, respecter l’ordre canonique. |
-| **Données reçues** | `organism: Organism`, `reaction_id: int`, `cell: int` (cellule de début de cycle), `initial_stocks: Dictionary[int, float]` (clé : substance_id). |
-| **Données retournées** | `allocations: Dictionary[int, float]`, `demandes_total: Dictionary[int, float]` (clé : substance_id). |
+| **Données reçues** | L'ensemble des demandes du cycle, chacune identifiée par `request_index`, `reaction_id`, `organism_id`, `cell_id`, `substance_id`, `requested_quantity` et `stoichiometric_coefficient` ; ainsi que l'état courant des stocks des cellules (`Cell.substances` par `cell_id`) et le plannings de renouvellement (`renewal_rates[cell_id][substance_id]`, taux UQS/cycle). |
+| **Données retournées** | `allocation_result` : pour chaque demande (indexée par `request_index`) : `xi_accorde` (avancement effectif ξ_effectif de la réaction), `xi_max` (avancement maximal théorique), `consommations` (`substance_id → quantité consommée`), `limitations` (contrainte rencontrée ou `none`). |
 | **Dépendances autorisées** | `Cell`, `Environment`, `MetabolicReaction`, `Organism`, `SimulationConfig`. |
-| **Dépendances interdites** | Prioriser aucune réaction ; ne pas précalculer les consommations avant allocation. |
-| **Opérations** | `collect_requests(organism) -> Array[Request]`, `resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary[int, float]) -> Dictionary[int, float]`, `apply_allocation(allocations: Dictionary[int, float], stocks: Dictionary[int, float]) -> void`. |
+| **Dépendances interdites** | Prioriser aucune réaction ; ne pas précalculer les consommations avant allocation ; ne pas produire de consommation indépendante par substance sans passer par l'avancement effectif. |
+| **Opérations** | `collect_requests(organisms: Array[Organism], reactions: Array[MetabolicReaction], cycle: int) -> Array[Request]` (demandes calculées depuis le même état initial) ; `resolve_concurrent(demands: Array[Request], cells: Array[Dictionary[int, float]], initial_stocks: Dictionary) -> Dictionary` (allocation globale proportionnelle) ; `apply_allocation(allocation_result: Dictionary, cells: Array[Dictionary[int, float]]) -> void` (application atomique des consommations et des produits). |
 | **Ordre canonique** | Tri organismes par `id` croissant ; tri réactions par `reaction_id` croissant. |
 | **Effets de bord** | Mutation atomique de `Cell.substances` ; pas de propagation avant cycle suivant. |
 | **Erreurs possibles** | Cellule hors plage, stock négatif après allocation, résultat dépendant de l’ordre d’entrée (rejet si ordre change). |
@@ -124,8 +124,8 @@ Ce document ne contient **pas** de code d'implémentation ; il expose uniquement
 | **Données retournées** | `next_simulation_state: SimulationState`, `log: Array[String]` (événements). |
 | **Dépendances autorisées** | `MetabolismEngine`, `ResourceAllocator`, `MovementSystem`, `EnergySystem`, `RandomService`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid`, `SimulationState`. |
 | **Dépendances interdites** | Contenir les détails métier des réactions, d’allocation ou de déplacement. |
-| **Opérations** | `run_cycle(cycle: int) -> SimulationState` : étapes 1‑11 (voir §4). `read_initial(state) -> SimulationState`, `write_state(state) -> void`. |
-| **Ordre d’appel** (par cycle) | 1. Lecture état initial ; 2. Évaluation candidates (`ξ_max`) ; 3. Calcul des demandes ; 4. Allocation concurrentielle (par cellule) ; 5. Application consommations/produits ; 6. Calcul énergie récupérée ; 7. Maintenance ; 8. Déplacement ; 9. Bilan réserves unique ; 10. Mortalité (`alive = false` si réserves ≤ 0) ; 11. Mise à jour historique (`cycles_lived++`) ; 12. Décrémentation compteurs direction ; 13. Gestion RNG & renouvellement direction. |
+| **Opérations** | `run_cycle(cycle: int) -> SimulationState` : étapes 1‑14 (voir §4). `read_initial(state) -> SimulationState`, `write_state(state) -> void`. |
+| **Ordre d’appel** (par cycle) | 1. Lecture état initial ; 2. Évaluation candidates (`ξ_max`) ; 3. Calcul des demandes ; 4. Allocation globale concurrente (resolve_concurrent(demands, cell_states, initial_stocks)) ; 5. Application consommations/produits ; 6. Application du renouvellement (appliquer renewal_rates[cell_id][substance_id] × cycle_duration ; taux 0 = pas de renouvellement) ; 7. Calcul énergie récupérée ; 8. Maintenance ; 9. Déplacement ; 10. Bilan reserves unique ; 11. Mortalité (`alive = false` si réserves ≤ 0) ; 12. Mise à jour historique (`cycles_lived++`) ; 13. Décrémentation compteurs direction ; 14. Gestion RNG & renouvellement direction. |
 | **Effets de bord** | Mutation des champs `position`, `direction`, `reserves`, `alive`, `direction_cycles_remaining`, `cycles_lived`. |
 | **Erreurs possibles** | Organismes morts ignorés des cycles suivants ; RNG invalide → signal `RNG_error` ; état RNG non persistant (stratégie Option 2) : reproductibilité par graine et identifiants d'événements. |
 | **Invariants garantis** | Ordre canonique (tri `id` puis `reaction_id`) ; calcul simultané sur état initial ; produits marqués indisponibles jusqu’au cycle suivant. |
@@ -208,11 +208,13 @@ for cycle in 1..N:
             evaluate_candidate(organism, reaction, cycle)   # calc ξ_max
     # Phase 3 – Demandes
     requests = compute_demands(all organisms, all reactions)
-    # Phase 4 – Allocation concurrentielle (par cellule)
+    # Phase 4 – Allocation globale concurrente (resolve_concurrent(demands, cell_states, initial_stocks))
     allocations = resolve_concurrent(requests, cells_of_positions)
     # Phase 5 – Application consommations/produits
     apply_consumption(allocations)
-    # Phase 6 – Gains énergétiques
+    # Phase 5' – Application du renouvellement (appliquer renewal_rates[cell_id][substance_id] × cycle_duration ; taux 0 = pas de renouvellement)
+    apply_renewal(allocations, cells, renewal_rates)
+    # Phase 6 – Calcul énergie récupérée
     energy_recovered = Σ(ξ * energie_attribuee * fraction_recuperee)
     # Phase 7 – Maintenance
     maintenance = maintenance_cost_per_second * Δt
@@ -283,8 +285,35 @@ func evaluate(candidate: MetabolicReaction, org: Organism, cycle: int) -> float:
     …
 
 # ResourceAllocator
-func resolve_concurrent(cell: int, reactions: Array[int], stocks: Dictionary) -> Dictionary:
-    …
+func resolve_concurrent(demands: Array[Dictionary], cells: Array[Dictionary], initial_stocks: Dictionary) -> Dictionary:
+    """
+    Résout une allocation globale proportionnelle à partir de l'ensemble des demandes du cycle.
+
+    Entrées :
+    - `demands` : tableau de dictionnaires, un par demande réactionnelle, chacun contenant :
+        * `reaction_id` : identifiant de la réaction,
+        * `organism_id` : identifiant de l'organisme demandeur,
+        * `substance_id` : identifiant du réactif/produit concerné,
+        * `requested_quantity` : quantité demandée (UR),
+        * `stoichiometric_coefficient` : coefficient stœchiométrique de la demande,
+        * `cell_id` : identifiant de la cellule où la demande émane.
+    - `cells` : tableau de dictionnaires décrivant l'état actuel des cellules (stocks, paramètres de renouvellement).
+    - `initial_stocks` : dictionnaire d'état initial des stocks par cellule/substance (pour référence, non modifié).
+
+    Sortie :
+    - `allocation_result` : dictionnaire contenant, pour chaque demande d'origine, les résultats :
+        * `request_index` : indice dans le tableau `demands` (correspondance 1:1),
+        * `xi_accorde` : avancement effectif ξ_effectif accordé à la réaction (UR),
+        * `consommations` : dictionnaire `substance_id → quantité consommée (UR)`,
+        * `limitations` : chaîne décrivant la contrainte rencontrée (ex. "stock insuffisant", "none"),
+        * `xi_demande` : avancement maximal théorique ξ_max calculé.
+
+    Responsabilité : calculer une allocation globale cohérente respectant simultanément
+    les stocks disponibles de toutes les cellules, appliquer les proportions stœchiométriques
+    et garantir ξ_effectif = min_s (ξ_alloué_i,r,s) par réactif limitant. L'ordre de parcours
+    des demandes n'influence pas le résultat final (ordre canonique garanti par tri par
+    `reaction_id` puis `organism_id` avant appel).
+    """
 
 # MovementSystem
 func move(organism: Organism, cycle: int) -> void:
