@@ -1,7 +1,8 @@
 # AIMERGENT — Conception M1 05 : Sources de substances et disponibilité environnementale
 
-**Status** : EN RÉVISION (mission corrective #6)
-**Date** : 2026-12-28
+**Status** : CORRIGÉ — PRÊT POUR REVUE HUMAINE (mission corrective #6)  
+**Date** : 2026-12-28  
+**Version** : V2.6.0 (allocation stœchiométrique clarifiée, sources/renouvellement cohérents, interfaces et décisions ouvertes explicitées)  
 **Références** : conceptions M1 01 à 04, `docs/milestones/M1/M1_In_Progress.md`
 
 Ce document est une **conception**, pas une implémentation. Aucune décision n'est déclarée ACCEPTED.
@@ -40,24 +41,23 @@ Le moteur est générique : il ne présuppose aucune composition chimique univer
 
 | Terme | Définition | Unité |
 |-------|------------|-------|
-| **Substance** | Entité chimique identifiée par un `substance_id` (int) présent dans le registre global (`SubstanceRegistry`). | — |
-| **Stock cellulaire** | Quantité d'une substance stockée dans une cellule. | UQS |
-| **Cellule** | Unité de la grille 3D régulière. Contient `substances : Dictionary[int, float]`. | — |
-| **Organisme** | Entité vivante ayant une position (cellule) et des réactions métaboliques. Ne possède pas de stocks propres. | — |
-| **Réaction métabolique** | Structure `MetabolicReaction` : `reactants`, `products`, `limite_debit`, etc. | — |
-| **Coefficient stœchiométrique** | Nombre de UQS de substance consommées/produites par unité de réaction (UR). | UQS/UR |
+| **Substance** | Entité identifiée par un `substance_id` déclaré dans `SubstanceRegistry`. | — |
+| **Stock comptable** | Quantité réellement enregistrée dans `Cell.substances`. | UQS |
+| **Quantité exploitable** | Quantité retenue pour les calculs après application de la politique de tolérances de la conception 01, §9.3. Elle ne remplace jamais le stock comptable. | UQS |
+| **Cellule** | Unité de la grille 3D régulière ; contient `substances : Dictionary[int, float]`. | — |
+| **Organisme** | Entité vivante localisée dans une cellule au début du cycle ; ne possède pas de stock de substances propre. | — |
+| **Réaction** | `MetabolicReaction` configurée avec au moins un réactif et un produit (conception 01, §5.1.1). | — |
+| **Coefficient stœchiométrique** | Quantité de substance consommée ou produite par unité d'avancement de réaction. | UQS/UR |
 | **Avancement (ξ)** | Nombre d'unités de réaction réalisées. | UR |
-| **Avancement demandé (ξ_max)** | Avancement maximal qu'une réaction souhaiterait réaliser sur l'état initial, isolément. | UR |
-| **Avancement alloué (ξ_alloué)** | Avancement accordé par substance après résolution concurrentielle. | UR |
-| **Avancement effectif (ξ_effectif)** | Avancement réellement réalisé, limité par le réactif le plus contraignant après allocation. | UR |
-| **Allocation** | Opération qui déduit une quantité de substance d'un stock cellulaire. | UQS |
-| **Renouvellement** | Ajout de quantité à un stock, par cellule et par substance. | UQS/cycle |
-| **Finitude** | `is_finite()` en GDScript 4.x : pas `NaN`, pas `±∞`. Une valeur très grande mais finie est **finie**. | — |
-| **Ordre canonique** | Tri déterministe (`organism_id` croissant, puis `reaction_id` croissant) pour stabiliser l'arithmétique flottante. Confère **aucune** priorité de distribution. | — |
-| **Quantité réelle comptable** | Quantité effectivement présente dans le dictionnaire de la cellule (état de référence). | UQS |
-| **Quantité exploitable** | Quantité retenue par les algorithmes d'avancement/allocation après tolérances numériques. | UQS |
+| **Avancement maximal demandé (ξ_max)** | Avancement maximal d'une réaction considérée isolément sur l'état initial exploitable de sa cellule, limité par `limite_debit`. | UR/cycle |
+| **Demande de substance** | Quantité de réactif requise par une réaction pour atteindre `ξ_max`. | UQS/cycle |
+| **Avancement alloué par substance (ξ_alloué,s)** | Avancement théorique associé à la fraction de demande retenue pour une substance donnée. Ce n'est pas encore l'avancement exécuté. | UR/cycle |
+| **Avancement effectif (ξ_effectif)** | Avancement unique réellement exécuté par une réaction, égal au minimum de ses avancements alloués pour tous ses réactifs. | UR/cycle |
+| **Renouvellement** | Flux externe configuré qui ajoute une quantité à un stock de cellule et de substance. | UQS/cycle |
+| **Finitude** | Valeur numérique vérifiée par `is_finite(value)` : ni NaN ni ±Inf. Une valeur très grande mais finie reste valide. | — |
+| **Ordre canonique** | Tri par `cell_id`, puis `organism_id`, puis `reaction_id` pour stabiliser les agrégations et les résultats numériques. Il ne confère aucune priorité. | — |
 
----
+Les coefficients stœchiométriques et les quantités de substance sont des grandeurs de matière ; les UR et les UE ne sont pas interchangeables. Les unités UQS restent des unités abstraites de quantité, pas des concentrations physiques (conception 01, §4.2).
 
 ## 3. Modèle conceptuel
 
@@ -77,32 +77,31 @@ Le moteur est générique : il ne présuppose aucune composition chimique univer
 
 | Structure | Description | Stockage |
 |-----------|-------------|----------|
-| `Cell` | `substances : Dictionary[int, float]` (substance_id → quantité UQS). | `Environment.cells` |
+| `Cell` | `substances : Dictionary[int, float]` (substance_id → quantité comptable en UQS). | `Environment.cells` |
 | `Substance` | `substance_id : int`, `name : String`, `unit : String = "UQS"`. | `SubstanceRegistry` |
-| `MetabolicReaction` | `reaction_id`, `reactants : Array[[substance_id, coefficient]]`, `products : Array[[substance_id, coefficient]]`, `limite_debit : float`, etc. | `SimulationConfig` |
-| `Environment` | `cells : Array[Cell]`, `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`. | Conception 02 |
-| `SimulationState` | `absolute_cycle`, `organisms`, `environment` (incluant `cells` avec leurs `substances`), `config`. | Persisté avec le scénario |
+| `MetabolicReaction` | `reaction_id`, `reactants`, `products`, `limite_debit` et paramètres énergétiques. | `SimulationConfig` |
+| `Environment` | Grille, bornes et cellules. | État de simulation |
+| `SimulationConfig` | Configuration du scénario, dont les taux de renouvellement proposés en §8. | Configuration statique |
+| `SimulationState` | `absolute_cycle`, organismes, environnement et configuration nécessaires à la restauration. | Persisté selon conception 02 |
 
-### 4.1. Opérations de base sur les stocks
+### 4.1 Opérations de base sur les stocks
 
 | Opération | Signature proposée | Préconditions | Postconditions |
 |-----------|-------------------|---------------|----------------|
-| `get_stock` | `(cell_id, substance_id) -> float` | — | Retourne `substances.get(substance_id, 0.0)`. |
-| `set_stock` | `(cell_id, substance_id, quantity) -> void` | `quantity` finie, `≥ 0`, `substance_id` connu. | `substances[substance_id] = quantity`. |
-| `add_quantity` | `(cell_id, substance_id, delta) -> void` | `delta` fini, `delta ≥ -stock_actuel`. | Stock mis à jour, reste `≥ 0` et fini. |
-| `renew_quantity` | `(cell_id, substance_id, delta) -> void` | `delta` fini, `≥ 0`. | Ajout après allocations du cycle, sujet au plafond si défini. |
-| `validate_stock` | `(substance_id, quantity) -> bool` | — | `substance_id` connu, `quantity` finie et `≥ 0`. |
+| `get_stock` | `(cell_id, substance_id) -> float` | Cellule valide ; substance déclarée. | Retourne le stock comptable, ou `0.0` si la clé est absente. |
+| `set_stock` | `(cell_id, substance_id, quantity) -> Result` | Substance déclarée ; quantité finie et ≥ 0. | Remplace le stock après validation. |
+| `add_quantity` | `(cell_id, substance_id, delta) -> Result` | `delta` finie ; le résultat de l'addition doit rester fini et ≥ 0. | Ajoute la quantité sans clamp silencieux. |
+| `renew_quantity` | `(cell_id, substance_id, delta) -> Result` | Cellule et substance valides ; `delta` finie et ≥ 0 ; somme finie. | Ajoute le flux externe après les allocations et bilans réactionnels du cycle. |
+| `validate_stock` | `(substance_id, quantity) -> bool` | — | Vérifie substance déclarée, finitude et non-négativité. |
 
-**Note sur `renew_quantity`** : la signature de la version précédente `renew_quantity(cell_id, delta)` était incomplète car elle n'identifiait pas la substance concernée. La signature corrigée `renew_quantity(cell_id, substance_id, delta)` est cohérente avec le modèle dictionnaire par substance (détaillée en §7.3).
-
----
+`Result` désigne ici un résultat conceptuel de succès/erreur ; ce document ne prescrit pas encore sa représentation GDScript exacte.
 
 ## 5. Invariants
 
 1. **Non-négativité** : `substances[substance_id] ≥ 0` à tout moment.
 2. **Finitude** : `is_finite(substances[substance_id])` ; `NaN` et `±∞` rejetés. Une valeur très grande mais finie (ex. `1e308`, `1.5e308`) est **valide** : `is_finite()` distingue correctement finitude et infinité. Aucune limite arbitraire de type « 1e308 maximum » n'est imposée.
 3. **Absence ≠ zéro** : absence de clé = 0 UQS ; clé présente avec valeur 0 = stock nul.
-4. **Conservation comptable** : les consommations/productions effectives (ξ > 0) modifient le stock comptable ; la quantité exploitable est dérivée après tolérances. La quantité réelle comptable n'est jamais supprimée silencieusement.
+4. **Conservation comptable** : les consommations/productions effectives (ξ > 0) modifient le stock comptable ; la quantité exploitable est dérivée après tolérances et ne dépasse jamais le stock comptable. La quantité réelle comptable n'est jamais supprimée silencieusement.
 5. **Aucune correction silencieuse** : une valeur invalide provoque un signal d'erreur ou un arrêt défini, jamais un `clamp` automatique.
 6. **Politique de tolérance centralisée** : seuils définis une fois par domaine (UQS, UE, distance, direction), appliqués uniformément par le calcul d'avancement, l'allocateur et les bilans. Aucune tolérance inventée pour faire disparaître une ambiguïté.
 7. **Validation à chaque cycle** : après mise à jour des stocks, vérification `quantité ≥ 0` et finie ; violation signalée explicitement.
@@ -110,269 +109,336 @@ Le moteur est générique : il ne présuppose aucune composition chimique univer
 
 ---
 
-## 6. Allocation concurrentielle des ressources (modèle détaillé)
+## 6. Allocation concurrentielle des ressources
 
-### 6.1 Définitions
+### 6.1 Périmètre et état de référence
 
-Pour une cellule donnée, à un cycle donné, sur l'**état initial des stocks** :
+L'allocation est résolue **par cellule**, pour toutes les réactions candidates de tous les organismes dont la position de début de cycle appartient à cette cellule.
 
-- Une **réaction** `r` d'un organisme `i` consomme, pour chaque réactif `s`, `coefficient_r,s` UQS par UR d'avancement.
-- L'**avancement maximal demandé** (isolément) :  
-  `ξ_max_i,r = min(limite_debit_i,r, min_s (quantité_exploitable_s / coefficient_r,s))` sur les réactifs `s` de `r`.
-- La **demande de réactif** : `demande_i,r,s = ξ_max_i,r × coefficient_r,s` (UQS).
-- La **demande totale** sur une substance `s` : `D_s = Σ demande_i,r,s` sur tous les organismes et toutes les réactions nécessitant `s`.
-- La **quantité disponible** : `Q_s = quantité_exploitable de s` dans la cellule.
+Toutes les demandes sont calculées sur le même état initial des stocks exploitables. Les organismes et réactions ne modifient pas les stocks pendant la collecte ou la résolution. Les produits d'une réaction ne sont pas disponibles comme réactifs pendant le même cycle (conception 01, §9.4 et §11.1).
 
-### 6.2 Règle d'allocation proportionnelle par substance
+Une réaction M1 possède au moins un réactif et un produit. `limite_debit` est exprimé en UR/cycle ; conformément à la conception 01, une valeur nulle signifie que la réaction ne peut pas avancer pendant ce cycle.
 
-Pour chaque substance `s` indépendamment :
+### 6.2 Avancement maximal demandé
 
-- Si `D_s == 0` (à tolérance flottante près) : aucune allocation pour `s` (`f_s = 0`, pas de division par zéro).
-- Si `0 < D_s ≤ Q_s` : chaque demande est satisfaite en totalité (`f_s = 1`, `ξ_alloué_i,r,s = ξ_max_i,r`).
-- Si `D_s > Q_s` : **allocation proportionnelle** `f_s = Q_s / D_s` ; `ξ_alloué_i,r,s = ξ_max_i,r × f_s`.
+Pour une réaction `r` de l'organisme `i`, soit `R(i,r)` l'ensemble non vide de ses réactifs. Pour chaque substance `s` :
 
-La fraction `f_s` est identique pour toutes les réactions consommant `s` dans la cellule : **aucune priorité** liée à l'organisme ou à la réaction.
+- `a(i,r,s)` : coefficient stœchiométrique positif, en UQS/UR ;
+- `Q(s)` : quantité exploitable initiale de `s` dans la cellule ;
+- `L(i,r)` : `limite_debit`, en UR/cycle.
 
-### 6.3 Résolution des réactifs limitants (avancement effectif)
+Si `L(i,r) <= 0`, alors `ξ_max(i,r) = 0`.
 
-Une réaction `r` nécessite **tous** ses réactifs dans les proportions requises. Son avancement effectif est limité par le réactif le plus contraignant après allocation :
+Sinon :
 
-`ξ_effectif_i,r = min_s (ξ_alloué_i,r,s)` sur tous les réactifs `s` de `r`
+`ξ_max(i,r) = min( L(i,r), min_{s ∈ R(i,r)} ( Q(s) / a(i,r,s) ) )`
 
-Ainsi :
-- `ξ_effectif_i,r ≤ ξ_max_i,r` ;
-- pour chaque réactif `s` de `r`, la quantité consommée est `ξ_effectif_i,r × coefficient_r,s` ;
-- aucune réaction ne consomme un réactif au-delà de ce que l'allocation proportionnelle lui a accordé ;
-- une réaction dont un réactif est insuffisant progresse partiellement (ou ξ = 0 si un réactif est absent), sans consommation partielle incohérente avec les proportions.
+La demande de substance correspondante est :
 
-### 6.4 Mise à jour des stocks
+`d(i,r,s) = ξ_max(i,r) × a(i,r,s)`
 
-Pour chaque substance `s` dans une cellule :
+Elle représente une quantité en UQS demandée pour le cycle considéré. Chaque réaction est évaluée une seule fois à partir du même état initial. Les coefficients sont strictement positifs et les réactifs sont non vides selon la conception 01.
 
-`Q_final(s) = Q_initial(s) − C(s) + P(s)`
+### 6.3 Agrégation des demandes et facteur de disponibilité
 
-où `C(s)` = somme des consommations effectives (`ξ_effectif_i,r × coefficient_r,s` en réactif) et `P(s)` = somme des productions effectives (`ξ_effectif_i,r × coefficient_r,s` en produit). Les produits sont marqués indisponibles pour le cycle en cours (disponibles au cycle suivant, conception 01 §9.4). La mise à jour est unique en fin d'étape, après résolution complète de l'allocation.
+Pour chaque substance `s` présente dans au moins une demande :
 
-### 6.5 Garanties de l'algorithme
+`D(s) = Σ_{i,r} d(i,r,s)`
+
+L'agrégation utilise un ordre canonique stable (`organism_id`, puis `reaction_id`). Les sommes et produits intermédiaires doivent être finis ; tout dépassement numérique est signalé et interrompt proprement la résolution du cycle. Aucun clamp ni saturation silencieuse n'est autorisé.
+
+Le facteur commun de disponibilité est :
+
+- si `D(s) = 0` : aucune demande positive n'existe pour `s` ; par convention `f(s) = 1` et aucune division n'est effectuée (toute réaction concernée a `ξ_max = 0` pour ce réactif) ;
+- si `0 < D(s) <= Q(s)` : `f(s) = 1` ;
+- si `D(s) > Q(s)` : `f(s) = Q(s) / D(s)`.
+
+Aucun seuil arbitraire n'est appliqué à `D(s) == 0`. Les neutralisations de petites quantités relèvent exclusivement de la politique centralisée de tolérances de la conception 01, §9.3.
+
+Pour chaque demande positive portant sur `s`, l'avancement alloué associé à cette substance est :
+
+`ξ_alloué(i,r,s) = ξ_max(i,r) × f(s)`
+
+Il s'agit d'une valeur intermédiaire par couple réaction/substance, pas d'une consommation indépendante à déduire du stock.
+
+### 6.4 Avancement effectif et stœchiométrie
+
+Une réaction doit disposer de tous ses réactifs dans les proportions requises. Son avancement unique effectif est :
+
+`ξ_effectif(i,r) = min_{s ∈ R(i,r)} ξ_alloué(i,r,s)`
+
+La quantité consommée de chaque réactif `s` est alors :
+
+`C(i,r,s) = ξ_effectif(i,r) × a(i,r,s)`
+
+Cette règle garantit qu'une réaction ne consomme jamais un réactif sans consommer simultanément tous les autres selon les coefficients stœchiométriques.
+
+Une fraction de demande attribuée à une réaction pour un réactif non limitant peut donc rester inutilisée : elle n'est pas débitée du stock. C'est une sous-utilisation conservatrice assumée, pas une consommation cachée.
+
+### 6.5 Preuve des invariants
+
+Pour toute substance `s`, on a `0 <= f(s) <= 1` et, pour chaque réaction qui consomme `s` :
+
+`ξ_effectif(i,r) <= ξ_alloué(i,r,s) = ξ_max(i,r) × f(s)`
+
+En multipliant par le coefficient positif `a(i,r,s)` puis en sommant :
+
+`C_total(s) = Σ_{i,r} ξ_effectif(i,r) × a(i,r,s)`
+`C_total(s) <= f(s) × Σ_{i,r} ξ_max(i,r) × a(i,r,s)`
+`C_total(s) <= f(s) × D(s) <= Q(s)`
+
+La consommation totale ne peut donc pas dépasser la quantité exploitable initiale. Comme cette quantité exploitable ne dépasse pas le stock comptable initial, le stock comptable ne devient pas négatif du fait des consommations.
+
+Garanties :
 
 | Garantie | Justification |
 |----------|---------------|
-| Pas de surconsommation | La consommation totale sur `s` est `≤ Q_s` par construction de `f_s = Q_s / D_s`. |
-| Pas de stock négatif | `Q_final(s) ≥ 0` garanti par l'inégalité ci-dessus. |
-| Respect stœchiométrique | `ξ_effectif_i,r = min_s(ξ_alloué_i,r,s)` garantit que tous les réactifs sont consommés dans les mêmes proportions `ξ × coefficient`. |
-| Indépendance de l'ordre | Toutes les demandes sont calculées sur le même état initial ; `D_s` et `Q_s` sont des agrégats symétriques ; l'ordre canonique ne sert qu'à stabiliser les sommes flottantes, jamais à prioriser. |
-| Déterminisme | Même graine, même état initial, même configuration → mêmes `ξ_max`, mêmes `D_s`, mêmes `f_s`, mêmes `ξ_effectif`. |
-| Absence de priorité artificielle | La fraction `f_s` est identique pour toutes les demandes sur `s` ; l'ordre canonique (`organism_id`, `reaction_id`) ne fait que stabiliser l'arithmétique flottante. |
+| Pas de surconsommation | Démonstration ci-dessus, pour chaque substance. |
+| Proportions stœchiométriques | Une seule valeur `ξ_effectif` pilote la consommation de tous les réactifs d'une réaction. |
+| Pas de consommation partielle incohérente | Si un réactif limite l'avancement à zéro, aucun réactif de cette réaction n'est consommé. |
+| Pas de priorité par identifiant | Chaque demande d'une substance reçoit le même facteur `f(s)`. |
+| Indépendance de l'ordre logique | Les agrégats et les facteurs ne dépendent pas de l'ordre d'entrée ; le tri ne sert qu'à stabiliser les calculs flottants. |
+| Déterminisme | Même état, configuration, version et règles numériques donnent les mêmes résultats dans le même environnement d'exécution. |
 
-**Limite assumée (non-optimalité)** : cette allocation est conservatrice et ne garantit pas l'utilisation maximale possible des ressources disponibles au sein d'un même cycle. Les quantités non consommées restent dans le stock et sont disponibles au cycle suivant.
+La méthode ne garantit **pas** l'utilisation maximale des stocks. Elle peut laisser des quantités inutilisées lorsqu'un autre réactif limite une réaction. Cette non-optimalité est intentionnelle pour M1.
 
 ### 6.6 Exemple A — Réaction à deux réactifs
 
-Réaction : consomme 2 UQS de A et 1 UQS de B par UR.  
-Stock : A = 10, B = 2 UQS. `limite_debit` non contraignant.
+Réaction : 2 UQS de A et 1 UQS de B par UR. Stock exploitable : A = 10, B = 2 UQS. `limite_debit` non contraignante.
 
-- `ξ_max = min(10/2, 2/1) = min(5, 2) = 2` UR.
-- Avancement réalisable : **ξ_effectif = 2 UR**.
-- A consommé : `2 × 2 = 4` UQS. A restant : `10 − 4 = 6`.
-- B consommé : `2 × 1 = 2` UQS. B restant : `2 − 2 = 0`.
-- Vérification : stocks non négatifs ; proportions respectées (2:1).
+- `ξ_max = min(10/2, 2/1) = 2 UR`.
+- En l'absence de concurrence, `f(A) = f(B) = 1`, donc `ξ_effectif = 2 UR`.
+- A consommé = 4 UQS ; A restant = 6 UQS.
+- B consommé = 2 UQS ; B restant = 0 UQS.
 
-### 6.7 Exemple B — Deux réactions concurrentes sur une même substance
+Les proportions 2:1 sont respectées.
 
-Substance A : Q_A = 10 UQS.  
-Réaction R1 (org 1) : ξ_max = 4 UR, coefficient A = 2 → demande A = 8 UQS.  
-Réaction R2 (org 2) : ξ_max = 3 UR, coefficient A = 1 → demande A = 3 UQS.
+### 6.7 Exemple B — Deux réactions concurrentes sur une substance
 
-- `D_A = 8 + 3 = 11 > 10 = Q_A`.
-- `f_A = 10/11 ≈ 0,9091`.
-- R1 : `ξ_alloué = 4 × 10/11 ≈ 3,6364` UR → A alloué ≈ 7,2727 UQS.
-- R2 : `ξ_alloué = 3 × 10/11 ≈ 2,7273` UR → A alloué ≈ 2,7273 UQS.
-- Total A alloué : ≈ 10 UQS = Q_A. Stock final ≥ 0.
-- **Aucune priorité** : les deux réactions reçoivent la même fraction `f_A`.
+Stock exploitable : A = 10 UQS. Chaque réaction possède par ailleurs au moins un produit valide ; les produits ne sont pas nécessaires à cet exemple de demande.
 
-### 6.8 Exemple C — Plusieurs réactifs limitants, plusieurs réactions concurrentes
+- R1 : `ξ_max = 4 UR`, coefficient A = 2 ; demande = 8 UQS.
+- R2 : `ξ_max = 3 UR`, coefficient A = 1 ; demande = 3 UQS.
 
-Cellule : A = 10, B = 6, C = 4 UQS.  
-R1 (org 1) : réactifs A (coeff 1), B (coeff 2) ; ξ_max = 4. Demandes : A = 4, B = 8.  
-R2 (org 2) : réactifs B (coeff 1), C (coeff 3) ; ξ_max = 3. Demandes : B = 3, C = 9.
+`D(A) = 11`, donc `f(A) = 10/11`.
 
-Allocation par substance :
-- A : D_A = 4 ≤ 10 → f_A = 1. R1 ξ_alloué,A = 4 UR.
-- B : D_B = 8 + 3 = 11 > 6 → f_B = 6/11 ≈ 0,5455. R1 ξ_alloué,B = 4 × 6/11 = 24/11 ≈ 2,1818 UR ; R2 ξ_alloué,B = 3 × 6/11 = 18/11 ≈ 1,6364 UR.
-- C : D_C = 9 > 4 → f_C = 4/9 ≈ 0,4444. R2 ξ_alloué,C = 3 × 4/9 = 12/9 ≈ 1,3333 UR.
+- R1 : `ξ_effectif = 4 × 10/11 = 40/11 UR`, consommation A = `80/11 UQS`.
+- R2 : `ξ_effectif = 3 × 10/11 = 30/11 UR`, consommation A = `30/11 UQS`.
+- Consommation totale = `110/11 = 10 UQS`.
 
-Avancement effectif :
-- R1 : ξ_effectif = min(4, 2,1818) = 24/11 ≈ **2,1818 UR** (B limitant).
-- R2 : ξ_effectif = min(1,6364, 1,3333) = 12/9 ≈ **1,3333 UR** (C limitant).
+Les deux réactions reçoivent le même facteur, sans priorité.
 
-Consommations effectives :
-- R1 : A = 24/11 × 1 ≈ 2,1818 UQS ; B = 24/11 × 2 = 48/11 ≈ 4,3636 UQS.
-- R2 : B = 12/9 × 1 ≈ 1,3333 UQS ; C = 12/9 × 3 = 4 UQS.
+### 6.8 Exemple C — Plusieurs réactifs limitants et plusieurs réactions
 
-Totaux par substance :
-- A consommé : 2,1818 ≤ 10 ✔ (A final ≈ 7,8182).
-- B consommé : 48/11 + 12/9 = (432 + 132)/99 = 564/99 ≈ 5,6970 ≤ 6 ✔ (B final ≈ 0,3030).
-- C consommé : 4 ≤ 4 ✔ (C final = 0).
+Stock exploitable : A = 10, B = 6, C = 4 UQS. Chaque réaction possède au moins un produit valide ; seuls les réactifs sont détaillés ici.
 
-Résultat : tous les stocks ≥ 0, proportions stœchiométriques respectées pour chaque réaction, aucune priorité d'organisme, aucune surconsommation.
+- R1 : réactifs A (coefficient 1) et B (coefficient 2), `ξ_max = 4 UR`. Demandes : A = 4, B = 8.
+- R2 : réactifs B (coefficient 1) et C (coefficient 3), `ξ_max = 3 UR`. Demandes : B = 3, C = 9.
+
+Facteurs :
+
+- A : `D(A) = 4 <= 10`, donc `f(A) = 1`.
+- B : `D(B) = 11 > 6`, donc `f(B) = 6/11`.
+- C : `D(C) = 9 > 4`, donc `f(C) = 4/9`.
+
+Avancements effectifs :
+
+- R1 : `min(4, 4 × 6/11) = 24/11 UR`.
+- R2 : `min(3 × 6/11, 3 × 4/9) = 4/3 UR`.
+
+Consommations :
+
+- R1 : A = `24/11` ; B = `48/11`.
+- R2 : B = `4/3` ; C = `4`.
+
+Totaux :
+
+- A consommé = `24/11 ≈ 2,1818` ; A restant ≈ `7,8182`.
+- B consommé = `48/11 + 4/3 = 188/33 ≈ 5,6970` ; B restant = `10/33 ≈ 0,3030`.
+- C consommé = 4 ; C restant = 0.
+
+Tous les stocks restent non négatifs et chaque réaction respecte ses proportions stœchiométriques. La demande attribuée à R1 pour A n'est pas entièrement consommée, car B limite son avancement : le reliquat de A reste dans le stock.
 
 ### 6.9 Exemple D — Indépendance de l'ordre
 
-Reprendre l'exemple C en inversant l'ordre des organismes (R2 avant R1) et l'ordre des réactions.
+Reprendre l'exemple C en inversant l'ordre d'entrée des organismes et des réactions.
 
-- `D_s` sont des sommes symétriques : `D_A = 4`, `D_B = 11`, `D_C = 9`, indépendants de l'ordre.
-- `f_s = Q_s / D_s` ne dépend pas de l'ordre.
-- `ξ_alloué_i,r,s = ξ_max_i,r × f_s` ne dépend pas de l'ordre.
-- `ξ_effectif_i,r = min_s(ξ_alloué_i,r,s)` ne dépend pas de l'ordre de parcours.
+Les ensembles de demandes, les agrégats `D(A)`, `D(B)`, `D(C)`, les facteurs `f(s)` et les minima par réaction sont identiques. Le résultat mathématique est donc identique. Le tri canonique garantit une séquence d'agrégation numérique stable.
 
-Résultat final **identique**, à la tolérance flottante près définie par la politique de tolérances (conception 01 §9.3). L'ordre canonique (`organism_id`, `reaction_id`) garantit uniquement la stabilité des sommes flottantes, jamais une priorité de distribution.
+La reproductibilité bit à bit entre architectures ou versions différentes n'est pas promise par cette seule règle ; les exigences de déterminisme restent celles de la conception 01 et de l'architecture M0.
 
-### 6.10 Choix de conception
+#### 6.10 Mise à jour comptable unique des stocks
 
-**Méthode retenue** : allocation proportionnelle des demandes par substance, puis réduction de l'avancement réactionnel (`ξ_effectif = min_s`).
+Après détermination de tous les `ξ_effectif`, calculer pour chaque substance `s` :
 
-**Alternatives envisagées** :
-- **Résolution simultanée exacte** (maximisation globale sous contraintes stœchiométriques) : garantit une utilisation maximale des ressources, mais introduit une complexité algorithmique significative (problème d'optimisation linéaire par cellule et par cycle) et des risques de non-déterminisme flottant. **Non retenue pour M1** car la non-optimalité est assumée (§6.5) et le modèle reste simple.
-- **Allocation séquentielle par ordre canonique** (premier arrivé, premier servi) : simple, mais introduit une priorité effective liée à l'ordre des identifiants, contraire à l'exigence d'absence de priorité artificielle. **Rejetée**.
-- **Réduction uniforme de l'avancement** (ξ_effectif identique pour toutes les réactions d'une cellule) : trop contraignante ; pénalise les réactions qui n'utilisent pas les substances limitantes. **Non retenue**.
+- `C_total(s)` : somme des consommations effectives de `s` comme réactif ;
+- `P_total(s)` : somme des productions effectives de `s` comme produit ;
+- `Q_comptable_initial(s)` : stock comptable avant le cycle.
 
-**Justification du choix** : l'allocation proportionnelle par substance suivie de la réduction d'avancement est la solution la plus simple qui garantit simultanément : non-surconsommation, respect des proportions stœchiométriques, indépendance de l'ordre, déterminisme, absence de priorité artificielle.
+La mise à jour est :
 
----
+`Q_comptable_final(s) = Q_comptable_initial(s) - C_total(s) + P_total(s)`
+
+Les consommations et productions sont calculées séparément, puis appliquées une seule fois à la fin de la phase réactionnelle. Si une substance figure des deux côtés d'une réaction, les deux flux sont comptabilisés ; leur effet net est porté par cette équation. Les produits ne sont pas réutilisables comme réactifs avant le cycle suivant.
+
+La quantité exploitable utilisée pour les demandes est dérivée du stock comptable initial selon la conception 01, §9.3 ; elle n'est pas substituée au stock comptable dans l'équation de mise à jour.
+
+Chaque somme, produit et stock final doit rester fini et le stock final doit rester ≥ 0. Une violation déclenche une erreur explicite ; aucun clamp ni écrêtage silencieux.
+
+### 6.11 Choix et limites
+
+**Méthode proposée pour M1 :** agrégation simultanée par substance, facteur proportionnel commun par substance, puis réduction de chaque réaction à un avancement effectif unique.
+
+Une optimisation globale (par exemple maximisation d'un objectif sous contraintes stœchiométriques) pourrait utiliser davantage de ressources, mais elle introduirait un problème d'optimisation supplémentaire et une politique de partage à définir. Elle n'est pas retenue ici.
+
+L'algorithme proposé est déterministe et conservateur, mais il ne définit pas une allocation biologiquement « équitable » au-delà du partage proportionnel par substance. Aucun poids, priorité ou score de fitness n'est introduit.
 
 ## 7. Sources et renouvellement des substances
 
-### 7.1 Trois concepts distincts
+### 7.1 Trois notions distinctes
 
-| Concept | Définition | Nature |
-|---------|------------|--------|
-| **Stock initial** | Quantité présente dans une cellule au début de la simulation (`initial_stocks`). | Condition initiale, configurée une fois. |
-| **Réservoir externe** | Mécanisme susceptible d'alimenter l'environnement (limité ou illimité selon configuration). Sa nature doit être explicitement définie ; **aucune substance n'apparaît spontanément**. | Abstraction de scénario, à justifier. |
-| **Flux de renouvellement** | Apport de matière à un stock environnemental au cours du temps, défini par cellule, substance, quantité, unité, fréquence, limites. | Opération récurrente par cycle. |
+| Concept | Définition | Nature en M1 |
+|---------|------------|--------------|
+| **Stock initial** | Quantité présente dans une cellule au début de la simulation. | Condition initiale du scénario ; aucune production implicite. |
+| **Réservoir externe** | Réserve située hors du volume simulé et susceptible de fournir de la matière. | Concept explicatif ; aucun état de réservoir fini n'est modélisé en M1. |
+| **Flux externe de renouvellement** | Quantité importée dans une cellule pour une substance donnée à chaque cycle. | Paramètre de scénario ; source externe ouverte, explicitement abstraite. |
+
+Le flux de renouvellement M1 représente une **entrée de matière depuis l'extérieur du système simulé**. Il ne représente ni une création spontanée de substance ni une réaction chimique interne. La conservation de la matière à l'échelle du volume simulé doit donc comptabiliser ces entrées comme des flux externes.
+
+Un réservoir fini, sa capacité, son épuisement et son mécanisme physique d'alimentation sont hors périmètre M1.
 
 ### 7.2 Stock initial
 
-- Fourni dans le fichier de scénario : `initial_stocks : Dictionary[cell_id, Dictionary[substance_id, quantity]]`.
-- Valeur par défaut : 0 UQS pour toute substance dans toute cellule si non spécifiée.
-- Validation : `substance_id` connu ; `quantity` finie et `≥ 0`.
-- Le stock initial n'est **pas** un mécanisme de production ; il ne se renouvelle pas automatiquement.
+- Fourni par le scénario sous la forme `initial_stocks[cell_id][substance_id] = quantity`.
+- Une clé absente signifie 0 UQS.
+- La quantité doit être finie et ≥ 0 ; le `substance_id` doit exister dans `SubstanceRegistry`.
+- Le stock initial n'est ni un taux de renouvellement ni un mécanisme de production.
 
-### 7.3 Flux de renouvellement (interface corrigée)
+### 7.3 Flux de renouvellement
 
-Signature cohérente (à l'échelle cellule + substance) :
+Signature proposée :
 
-`renew_quantity(cell_id : int, substance_id : int, delta : float) -> void`
+`renew_quantity(cell_id: int, substance_id: int, delta: float) -> Result`
 
-- `cell_id` : indice de la cellule cible.
-- `substance_id` : substance concernée (doit être connue du registre).
-- `delta` : quantité ajoutée en UQS, finie, `≥ 0`. Valeur 0 = pas de renouvellement.
-- Appliqué **après** les allocations de réaction du même cycle (la consommation ne peut pas être annulée par le renouvellement du même cycle).
-- Unité : UQS / cycle (pas de facteur de temps continu en M1).
-- Plafond optionnel : `max_stock` par substance/cellule ; si atteint, l'ajout est ignoré (ou warning, à préciser).
+- `cell_id` : cellule cible.
+- `substance_id` : substance importée, déclarée dans le registre.
+- `delta` : quantité importée pendant ce cycle, en UQS/cycle ; valeur finie et ≥ 0.
+- Le flux est appliqué une fois par cycle, après la résolution et l'application des consommations et productions réactionnelles.
+- Les organismes ne peuvent donc pas consommer pendant le cycle une quantité qui ne sera importée qu'à la phase de renouvellement de fin de cycle.
+- Aucun `cycle_duration` ne multiplie le taux : le paramètre est déjà exprimé en UQS/cycle, contrairement à un débit physique en UQS/s.
+- Si l'ajout ferait devenir le stock non fini, le cycle est signalé en erreur ; aucune saturation silencieuse n'est autorisée.
 
-**Pourquoi pas `renew_quantity(cell_id, delta)`** : l'ancienne signature ne précisait pas la substance concernée, ce qui rendait l'opération ambiguë et incohérente avec le modèle dictionnaire par substance.
+### 7.4 Portée et limites
 
-### 7.4 Renouvellement par organisme (non retenu par défaut)
-
-Un renouvellement directement lié à un organisme n'est pas introduit sans mécanisme explicite. Si une évolution future prévoit un taux par organisme, elle devra être justifiée scientifiquement et architecturalement. L'abstraction M1 retenue est le taux par cellule.
-
-### 7.5 Limites de l'abstraction M1
-
-- Aucun apport spontané de substance n'est supposé.
-- Aucun phénomène naturel (photosynthèse, ruissellement, etc.) n'est présenté comme mécanisme physique sans modélisation correspondante.
-- Le renouvellement constant est une **abstraction de scénario**, identifiée comme telle, pas un phénomène naturel.
-- Distinction des niveaux scientifiques : **phénomène établi** (réaction documentée, équilibrée), **simplification du modèle** (UQS, absence de diffusion), **paramètre de scénario** (taux de renouvellement, stocks initiaux), **hypothèse spéculative** (aucune en M1).
-
----
+- Le renouvellement est configuré par **cellule et substance**, jamais par organisme en M1.
+- Le renouvellement constant est une abstraction de scénario d'importation externe ; il ne prétend pas décrire un phénomène naturel particulier.
+- Photosynthèse, ruissellement, diffusion, réactions géochimiques ou alimentation par un réservoir physique ne sont pas modélisés par ce paramètre.
+- Aucun plafond `max_stock` n'est introduit en M1. Un plafond nécessiterait une règle explicite sur le devenir de la quantité excédentaire et une comptabilité de cette matière ; cette question est reportée.
+- Les niveaux scientifiques restent distincts : phénomène établi, simplification de simulation, paramètre de scénario, hypothèse spéculative. Un taux configurable est un paramètre de scénario, pas une donnée biologique réelle.
 
 ## 8. Initialisation et configuration
 
-1. **Données statiques** :
-   - `initial_stocks` : dictionnaire `cell_id → Dictionary[substance_id, quantity]` fourni dans le fichier de scénario.
-   - `renewal_rates` : dictionnaire `cell_id → float` (ou `organism_id → float`) optionnel, correspondant à `renew_quantity(cell_id, substance_id, delta)` avec `delta = renewal_rate × cycle_duration`.
+### 8.1 Stocks initiaux
 
-2. **Validation** :
-   - Tous les `substance_id` présents dans `initial_stocks` et `renewal_rates` doivent exister dans `SubstanceRegistry`.
-   - `renewal_rates` doivent être `is_finite` et `≥ 0`.
-   - `initial_stocks` doivent être `is_finite` et `≥ 0`.
-   - Références à `substance_id` inconnu → abort du scénario.
-   - Valeur négative, `NaN`, `Inf` dans `initial_stocks` ou `renewal_rates` → abort avec message explicite.
+Structure proposée :
 
-3. **Valeurs par défaut** :
-   - Si aucune configuration n'est fournie, les stocks sont initialisés à 0 UQS pour toutes les substances dans toutes les cellules.
-   - Les taux de renouvellement sont par défaut 0.
+`initial_stocks : Dictionary[cell_id, Dictionary[substance_id, float]]`
 
-4. **Distinction données statiques vs état dynamique** :
-   - **Statiques** : configuration du scénario (graine, paramètres de grille, réactions, initiales).
-   - **Dynamiques** : `substances` de chaque cellule évoluent à chaque cycle en fonction des allocations et renouvellements.
+Chaque entrée est validée avant le démarrage : cellule existante, substance déclarée, quantité finie et ≥ 0.
 
----
+### 8.2 Taux de renouvellement
+
+Structure proposée :
+
+`renewal_rates : Dictionary[cell_id, Dictionary[substance_id, float]]`
+
+Chaque valeur représente une quantité importée **par cycle**, en UQS/cycle. Une clé absente équivaut à un taux nul. Les cellules et substances référencées doivent exister ; les taux doivent être finis et ≥ 0.
+
+Cette structure est une proposition d'extension de `SimulationConfig` : le document 02 actuel ne contient pas encore ce champ. Il devra être harmonisé avec la présente conception avant l'implémentation ; le présent document ne modifie pas le document 02.
+
+### 8.3 Ordre d'application dans le cycle
+
+1. Lire les stocks initiaux du cycle.
+2. Calculer toutes les demandes réactionnelles.
+3. Résoudre l'allocation concurrentielle par cellule.
+4. Appliquer en une seule mise à jour les consommations et productions réactionnelles ; les produits restent indisponibles jusqu'au cycle suivant conformément à la conception 01.
+5. Appliquer les flux externes `renewal_rates` pour préparer les stocks du cycle suivant.
+6. Valider finitude et non-négativité de tous les stocks.
+
+Un taux nul ne modifie pas le stock. Un taux positif importe exactement la quantité configurée, sous réserve que le résultat numérique reste fini.
 
 ## 9. Persistance et déterminisme
 
-- **Sauvegarde** : à chaque cycle, l'état complet (`cells` avec `substances` de chaque cellule, paramètres de scénario) est sérialisé en JSON (ou format binaire) et peut être chargé pour reproduire exactement la même évolution.
-- **Déterminisme** :
-  - Tous les calculs de stock (allocation, renouvellement) sont **déterministes**.
-  - Tout besoin de randomité est déduit de façon déterministe de `seed + organism_id + cycle_absolu + event_type + context` (stratégie RNG Option 2).
-  - Aucun état RNG persistant n'est stocké dans `SimulationState`.
-- **Informations à sauvegarder** :
-  - `cell_substances` de chaque cellule (dictionnaire `substance_id → quantity`).
-  - Configuration du scénario (graine, paramètres de grille, réactions, organismes initiaux).
-
----
+- L'état dynamique sauvegarde les stocks comptables de chaque cellule (`substance_id → quantity`) et le cycle absolu.
+- La configuration du scénario sauvegarde les stocks initiaux et les `renewal_rates` par cellule et substance, ainsi que la graine et les paramètres nécessaires.
+- La sauvegarde suit le format JSON version 1 prévu par la conception 02. La sérialisation doit préserver la précision numérique nécessaire à la restauration des valeurs flottantes ; toute valeur restaurée est revalidée.
+- Les calculs d'allocation et de renouvellement sont déterministes : ils ne consomment aucun tirage RNG.
+- Aucun état RNG persistant n'est requis pour cette fonctionnalité. La stratégie générale reste l'Option 2 définie par les documents M1.
+- Une restauration doit reconstituer les stocks et les paramètres de renouvellement correspondant exactement au scénario sauvegardé ; les exigences globales de reproductibilité restent celles de la conception 01 et de M0.
 
 ## 10. Interfaces avec les autres conceptions
 
-| Conception | Interaction | Notes |
-|------------|-------------|-------|
-| **01 – Organisme unicellulaire V2.5.2** | L'organisme lit les `substances` de la cellule de sa position, consomme via ses réactions, et ne possède pas de stocks propres. Les règles d'allocation concurrentielle (§6.4) et de simultanéité (§11.1 de la conception 01) s'appliquent. | Aucun changement requis. |
-| **02 – Modèle de données et persistance** | Les `substances` cellulaires sont sérialisés avec le même format que le reste de la simulation (JSON, version 1). La structure `Cell` (`var substances: Dictionary[int, float] = {}`) et les invariants de validation sont déjà définis. | Compatible. |
-| **03 – Interfaces des composants** | `EnvironmentGrid.cell_for_position()` → indice de cellule ; `set_cell_stock()` → mise à jour `Cell.substances` ; `ResourceAllocator.resolve_concurrent()` → allocation proportionnelle. Aucune interface modifiée ; la disponibilité et le renouvellement s'inscrivent dans les responsabilités existantes de `EnvironmentGrid`. | La signature `renew_quantity(cell_id, substance_id, delta)` doit être vérifiée dans `EnvironmentGrid`. |
-| **04 – Stratégie TDD** | Les tests unitaires couvrent les invariants, les limites et les scénarios de consommation (voir §11). | La conception doit être testable avant implémentation. |
+| Conception | Interaction | Compatibilité / action nécessaire |
+|------------|-------------|-----------------------------------|
+| **01 – Organisme unicellulaire V2.5.2** | Les réactions lisent les quantités exploitables de la cellule de début de cycle. Les réactions d'un même organisme concourent comme celles d'organismes différents. Les produits sont indisponibles jusqu'au cycle suivant. | Compatible sur le principe. La politique de quantité exploitable et de neutralisation est celle du §9.3 de la conception 01 ; aucune tolérance n'est redéfinie ici. |
+| **02 – Modèle de données et persistance** | `Cell.substances` est le stock comptable par substance. La configuration doit aussi conserver `renewal_rates[cell_id][substance_id]`. | Le document 02 actuel ne définit pas `renewal_rates`. Une harmonisation documentaire est nécessaire avant implémentation ; aucun changement n'est effectué ici. |
+| **03 – Interfaces des composants** | `EnvironmentGrid` gère les stocks ; `MetabolismEngine` calcule les demandes et les avancements ; `ResourceAllocator` résout la concurrence. | Le contrat actuel de `ResourceAllocator.resolve_concurrent()` décrit un résultat agrégé par substance (`Dictionary[int, float]`) mais ne précise pas le transport des demandes identifiées par organisme/réaction ni la restitution de `ξ_effectif` par réaction. Le contrat devra être précisé dans une révision distincte du document 03 avant implémentation. |
+| **04 – Stratégie TDD** | Les tests de concurrence, stœchiométrie, ordre, renouvellement et limites numériques sont des exigences à automatiser ultérieurement. | Compatible avec une conception testable ; aucun de ces tests n'est déclaré exécuté par le présent document. |
 
----
+### 10.1 Contrat fonctionnel minimal à préserver
+
+Quelle que soit la signature GDScript finalement retenue, l'interface d'allocation doit recevoir l'ensemble des demandes de la cellule avec, au minimum, `cell_id`, `organism_id`, `reaction_id`, `ξ_max` et les coefficients des réactifs. Elle doit rendre possible le calcul ou la récupération d'un `ξ_effectif` unique par réaction.
+
+Un simple total alloué par substance, sans conservation de l'identité des demandes, ne suffit pas à calculer les avancements effectifs individuels. Cette précision est un point d'harmonisation requis avec le document 03 ; elle ne doit pas être résolue en modifiant silencieusement ce document de référence.
 
 ## 11. Cas de tests proposés (exigences d'automatisation)
 
-| Cas | Description |
-|-----|-------------|
-| **Stock initial nul** | Toutes les cellules commencent avec 0 UQS pour chaque substance. |
-| **Stock initial non nul** | Stocks initialisés avec des quantités variées (ex. 10 UQS de glucose, 0 UQS d'oxygène). |
-| **Substance inconnue** | Réaction fait référence à un `substance_id` non présent dans le registre → validation échoue. |
-| **Quantité négative** | Demande ou renouvellement avec valeur négative → rejet (échec de validation). |
-| **NaN / Inf** | Valeurs `NaN` ou `Inf` dans les quantités → rejet (validation). |
-| **Stock insuffisant** | Demande supérieure au stock disponible → allocation partielle ou échec, stock reste ≥ 0. |
-| **Plusieurs organismes partageant une cellule** | Deux organismes dans la même cellule demandent la même substance ; allocation proportionnelle, stock final non négatif. |
-| **Demandes concurrentes** | Deux réactions différentes demandent la même substance dans le même cycle ; allocation proportionnelle, ordre canonique garanti. |
-| **Allocation indépendante de l'ordre initial** | Le même jeu de demandes donne toujours le même résultat, même si plusieurs réactions demandent la même substance simultanément (ordre canonique). |
-| **Renouvellement nul** | Taux de renouvellement = 0 → stock inchangé entre cycles (sauf consommation). |
-| **Renouvellement positif** | Taux > 0 → stock augmente chaque cycle après les allocations, test de stabilité. |
-| **Sauvegarde / restauration** | Sauvegarde du state, puis restauration → les stocks et l'évolution sont exactement reproduits (vérifié par test de ré-exécution). |
-| **Reproductibilité** | Exécution du même scénario avec la même graine RNG → les stocks évoluent de façon identique à chaque exécution. |
-| **Limites de précision flottante** | Vérification que les stocks restent **finis** (`is_finite()`), y compris pour de très grandes valeurs finies (ex. `1e300`, `1e308`), et que `NaN` / `±∞` sont rejetés. |
+Les cas ci-dessous sont des **tests à implémenter ultérieurement**. Ils ne sont pas déclarés comme existants ou exécutés.
 
-*Les tests scientifiques doivent s'appuyer sur des phénomènes et données terrestres documentés lorsque cela est nécessaire. Distinguer clairement les tests purement structurels des tests de validation scientifique.*
+| Cas | Résultat attendu |
+|-----|------------------|
+| Stock initial absent | Stock comptable lu à 0 UQS. |
+| Stock initial positif | Valeur conservée après validation. |
+| Substance inconnue | Configuration rejetée. |
+| Quantité négative, NaN ou ±Inf | Valeur rejetée ; aucune correction silencieuse. |
+| Grande valeur finie | Acceptée si `is_finite(value)` est vrai et si les opérations ultérieures restent finies. |
+| Débit nul | `ξ_max = 0`, aucune consommation ni production. |
+| Réaction à plusieurs réactifs | Un seul `ξ_effectif` pilote la consommation de tous les réactifs. |
+| Réactif absent ou neutralisé par la tolérance | `ξ_effectif = 0`, aucune consommation, aucun produit. |
+| Réaction partiellement réalisable | Consommations et produits proportionnels au même avancement effectif. |
+| Concurrence entre réactions | Facteur proportionnel commun par substance, sans priorité d'identifiant. |
+| Plusieurs organismes dans une cellule | Toutes leurs demandes participent au même agrégat. |
+| Réactions multiples d'un même organisme | Elles concourent entre elles pour les stocks partagés. |
+| Plusieurs substances limitantes | Aucun stock dépassé ; stœchiométrie respectée pour chaque réaction. |
+| Inversion de l'ordre des demandes | Même résultat mathématique ; stabilité numérique conforme à la politique de tolérance. |
+| Dépassement flottant dans une somme ou un ajout | Erreur explicite ; aucun clamp ni saturation silencieuse. |
+| Renouvellement nul | Aucun apport externe. |
+| Renouvellement positif | Quantité configurée importée une fois par cycle, après les réactions. |
+| Mauvaise cellule ou substance inconnue dans le renouvellement | Erreur de validation. |
+| Sauvegarde/restauration | Stocks dynamiques et configuration de renouvellement restaurés. |
+| Reproductibilité | Même scénario, version et environnement d'exécution produisent les mêmes résultats. |
 
----
+Les tests scientifiques doivent s'appuyer sur des phénomènes et données terrestres documentés lorsque cela est nécessaire. Les tests purement structurels et mathématiques ne doivent pas être présentés comme une validation empirique d'une réaction biologique.
 
 ## 12. Décisions proposées (à valider)
 
-| Décision | Proposition | Justification |
-|----------|-------------|---------------|
-| **Modèle de stock** | Dictionnaire `substances` (substance_id → quantity) par cellule. | Recherche O(1), simple, supporte quantités nulles et absence de substance. |
-| **Allocation déterministe** | Tri canonique des réactions (par `reaction_id`) avant allocation. | Garantit reproductibilité et évite les dépendances d'ordre d'exécution. |
-| **Renouvellement configurable** | Paramètre `renew_rate` par cellule (optionnel, valeur = 0 par défaut). | Fournit flexibilité sans complexité supplémentaire. |
-| **Plafond de stock (optionnel)** | Champ `max_stock` par substance/​cellule, optionnel, désactivé par défaut. | Permet de modéliser des limites physiques sans imposer de contrainte stricte. |
-| **Persistabilité** | Sauvegarde complète du `substances` et de la configuration du scénario. | Respecte le modèle de persistance déjà défini (JSON, version 1). |
-| **Tests obligatoires** | Voir § 11 : couvrir tous les cas listés, y compris limites de précision flottante. | Garantit que le modèle respecte les contraintes de finitude et de non-négativité. |
+| Sujet | Proposition | État / remarque |
+|-------|-------------|-----------------|
+| Stock environnemental | `Dictionary[int, float]` par cellule, clé `substance_id`. | Conforme aux conceptions 01 et 02. |
+| Allocation réactionnelle | Agrégation simultanée par substance, facteur proportionnel commun, puis `ξ_effectif` unique par réaction. | Proposition détaillée et démontrée au §6 ; non encore ACCEPTED. |
+| Ordre canonique | Tri par cellule, organisme, réaction uniquement pour stabiliser les calculs. | Aucune priorité de distribution. |
+| Flux externe | Taux `renewal_rates[cell_id][substance_id]` en UQS/cycle, appliqué après les réactions. | Abstraction d'importation externe ; extension à ajouter au modèle de données 02 après revue. |
+| Réservoir fini | Hors périmètre M1. | Pas de stock de réservoir séparé ni de mécanisme d'épuisement en M1. |
+| Plafond `max_stock` | Non introduit en M1. | À réexaminer seulement si une règle de comptabilité de l'excédent est définie. |
+| Persistance | Stocks dynamiques et configuration des taux sauvegardés. | À harmoniser avec le document 02. |
 
----
+## 13. Points restant à harmoniser ou décider
 
-## 13. Questions encore ouvertes
+| Sujet | Point restant | Action nécessaire |
+|-------|---------------|-------------------|
+| **Contrat `ResourceAllocator`** | Le document 03 ne spécifie pas explicitement les demandes identifiées par réaction ni le résultat `ξ_effectif` par réaction. | Réviser le contrat 03 après validation humaine de la présente méthode, sans changer rétroactivement les décisions de 01. |
+| **Configuration du renouvellement** | Le document 02 ne contient pas encore `renewal_rates[cell_id][substance_id]`. | Ajouter ce champ à la configuration et définir sa persistance dans une révision distincte de 02. |
+| **Tolérances numériques** | Les seuils numériques ne sont pas fixés dans les documents de conception ; la politique par domaine est centralisée dans 01, §9.3. | Définir les valeurs lors de la spécification d'implémentation, avec tests de seuils. |
+| **Réservoir fini / plafond de stock** | Non nécessaire pour l'abstraction d'importation externe M1. | Reporter à une évolution ultérieure si un mécanisme physique de source finie est modélisé. |
 
-| Question | Commentaire |
-|----------|-----------|
-| **Gestion des priorités** : dois‑on introduire un critère de priorité (ex. organisme A > organisme B) ? | À définir lors de la revue ; actuellement, l'ordre canonique est retenu et aucune priorité biologique n'est introduite. |
-| **Limites de stock** : faut-il imposer un plafond maximal par substance/​cellule ? | Optionnel ; à définir en fonction des besoins de gameplay ou de contraintes physiques. |
-| **Renouvellement par organism** : chaque organism possède‑t‑il son propre taux de renouvellement ? | Option à étudier ; currently the model provides a rate per cell. |
-| **Interaction avec le système de zones** : la grille 3D est déjà validée, la zone concurrente n'est pas envisagée. | Aucun impact prévu ; la grille reste la seule structure de gestion des stocks. |
+Aucune priorité entre organismes ou réactions, aucun renouvellement par organisme et aucun phénomène de production spontanée ne sont retenus dans cette proposition.
