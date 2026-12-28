@@ -2,8 +2,8 @@
 
 **Date** : 2026-12-28 (conception initiale : 2026-12-24)
 **Auteur** : OpenCode
-**Statut** : CORRIGÉ — NON VALIDÉ (mission corrective #8). La validation finale appartient à l'utilisateur.
-**Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.8, §5.5).
+**Statut** : CORRIGÉ — NON VALIDÉ (mission corrective #9). La validation finale appartient à l'utilisateur.
+**Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5).
 
 ---
 
@@ -15,117 +15,162 @@ Ce document ne contient **pas** de code d'implémentation. Il expose les signatu
 
 ---
 
+### 1.1 Convention de retour (sujet D)
+
+GDScript 4.x n'offre pas de type `Result` générique. Toute opération susceptible d'échouer retourne un `OpResult` (02 §3.9), enveloppe minimale et non un framework d'erreurs.
+
+| Statut | Signification |
+|---|---|
+| `OK` | Succès ; `value` contient le résultat, lu vers le type documenté par l'opération. |
+| `OK_EMPTY` | Succès prévu sans résultat (ex. écriture réussie, allocation vide). |
+| `ERROR` | Échec ; `error_category` et `error_context` sont renseignés. |
+
+Catégories : `INVALID_VALUE`, `MISSING_FIELD`, `INVALID_TYPE`, `UNKNOWN_SUBSTANCE`, `INVALID_CELL`, `INVALID_REQUEST`, `NUMERIC_OVERFLOW`, `INVARIANT_VIOLATION`, `RNG_INVALID`, `FORMAT_UNKNOWN`, `FORMAT_INCOMPATIBLE`, `INVALID_CONFIG`.
+
+Règles :
+1. Un `ERROR` n'est **jamais** converti en valeur par défaut (ni `0.0`, ni `null` implicite, ni `Vector3.ZERO`).
+2. Les fonctions de **calcul** sont pures : elles lisent leurs arguments et ne modifient rien.
+3. Les fonctions de **mutation** (`commit_reactions`, `apply_renewal`, `move`, `apply_balance`) ne modifient que l'état `next` construit par `run_cycle`. Les mutations ne sont jamais réalisées sur `initial`.
+4. Propagation : un appelant qui reçoit `ERROR` le retourne tel quel (`if r.status == ERROR: return r`). Notation de cette spécification : `try(r)` désigne ce motif ; il est à expliciter en GDScript.
+5. `run_cycle` : si une phase échoue, `next` est abandonné. `initial` reste intact. Aucun état partiellement modifié n'est exposé.
+6. Les requêtes (`get_substance`, `is_declared`) ne sont pas des opérations : elles retournent directement une valeur, `null` ou `bool`, que l'appelant doit contrôler.
+
+### 1.2 Unités et grandeurs (sujet C ; conforme à 01 et 05)
+
+| Grandeur | Champ | Unité | Note |
+|---|---|---|---|
+| Avancement réactionnel | `xi_max`, `xi_effective` | UR/cycle | Nombre d'unités de réaction réalisées pendant le cycle. |
+| Coefficient stœchiométrique | `coefficient` | UQS/UR | a(r,s) ; strictement positif. |
+| Demande de substance | `required_quantity` | UQS/cycle | d = xi_max × a : quantité de substance nécessaire pour l'avancement demandé pendant le cycle. Ce n'est pas un avancement. |
+| Consommation et production effectives | `consumed_by_cell`, `produced_by_cell` | UQS | C = xi_effective × a ; P = xi_effective × coefficient produit. |
+| Stock comptable | `Cell.substances` (`stock_real`) | UQS | Quantité réellement présente ; finie, ≥ 0. |
+| Stock exploitable | `StockReading.exploitable` | UQS | Quantité retenue par le calcul d'avancement et par l'allocateur. |
+| Stock neutralisé | `StockReading.neutralized` | UQS | Quantité présente mais non prise en compte pendant le cycle. |
+| Renouvellement | `renewal_rates` | UQS/cycle | Quantité ajoutée une fois par cycle, après les réactions. Aucun facteur de durée. |
+
+Un cycle est l'unité de temps des taux. Ce contrat ne comporte aucun débit physique (UQS/s) : aucune conversion par `dt` ou `cycle_duration` n'est donc définie ni nécessaire pour les substances. Le pas `dt` n'intervient que dans les énergies de maintenance et de déplacement (01 §6.3).
+
 ## 2. Composants et contrats
+
+Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures sans les redéfinir.
 
 ### A. SubstanceRegistry
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Enregistrer les substances, garantir l'unicité des identifiants, fournir les définitions aux autres composants. |
-| **Données reçues** | `substance_id: int`, `name: String`, `formula: String = ""`, `unit: String = "UQS"` |
-| **Données retournées** | `bool` (succès) ou `Substance` (ou `null`). |
+| **Responsabilité** | Enregistrer les substances, garantir l'unicité des identifiants, fournir les définitions. |
+| **Données reçues** | `substance_id: int`, `name: String`, `formula: String = ""`, `unit: String = "UQS"`. |
+| **Données retournées** | `OpResult` pour `register` ; requêtes `get_substance` (`Substance` ou `null`) et `is_declared` (`bool`). |
 | **Dépendances autorisées** | Aucune autre structure. |
-| **Dépendances interdites** | Stocker les stocks environnementaux. |
-| **Opérations** | `register(sub: Substance) -> bool` ; `get_substance(substance_id: int) -> Substance` ; `is_declared(substance_id: int) -> bool`. |
-| **Effets de bord** | Mutation interne du registre uniquement lors de l'enregistrement. |
-| **Erreurs possibles** | Identifiant dupliqué (rejet), identifiant négatif (rejet). |
+| **Dépendances interdites** | Stocker les quantités environnementales. |
+| **Opérations** | `register`, requêtes `get_substance` et `is_declared`. |
+| **Erreurs possibles** | `INVALID_VALUE` (identifiant négatif) ; `INVALID_CONFIG` (identifiant dupliqué). |
 | **Invariants garantis** | Chaque `substance_id` est unique. `is_declared` est le seul moyen de vérifier une référence. |
 
 ### B. ReactionValidator
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Valider la configuration des réactions avant toute exécution : structure, coefficients, références, ΔG, finitude (01 §5.1, §13 T-17, T-19). |
+| **Responsabilité** | Valider la configuration des réactions avant toute exécution (01 §5.1, T-17, T-19). |
 | **Données reçues** | `MetabolicReaction` ; ensemble des réactions de la configuration. |
-| **Données retournées** | `bool` (valide ou non). Les motifs de rejet sont journalisés par `push_error`. |
-| **Dépendances autorisées** | `SubstanceRegistry` (lecture). |
+| **Données retournées** | `OpResult` (`OK_EMPTY` si valide). |
+| **Dépendances autorisées** | `SubstanceRegistry` (requêtes). |
 | **Dépendances interdites** | Calculer des avancements, des demandes ou des énergies. |
-| **Opérations** | `validate(reaction: MetabolicReaction) -> bool` ; `validate_all(reactions: Array[MetabolicReaction]) -> bool` (unicité des `reaction_id`, références déclarées). |
-| **Effets de bord** | Aucun. |
-| **Erreurs possibles** | Aucun réactif ou aucun produit ; coefficient ≤ 0 ; doublon intra-liste ; soldes nets tous nuls avec `energie_attribuee_par_UR > 0` ; ΔG incohérent avec la matrice de T-17 ; `energie_attribuee_par_UR < 0` ; valeur non finie ; `conditions` non vide ; `substance_id` non déclaré. |
+| **Opérations** | `validate`, `validate_all` (unicité des `reaction_id`, références déclarées). |
+| **Erreurs possibles** | `INVALID_CONFIG` (aucun réactif ou produit, coefficient ≤ 0, doublon intra-liste, soldes nets nuls avec énergie > 0, ΔG incohérent avec T-17, `conditions` non vide, `energie_attribuee_par_UR < 0`) ; `INVALID_VALUE` (valeur non finie) ; `UNKNOWN_SUBSTANCE`. |
 | **Invariants garantis** | Une réaction validée a au moins un réactif et un produit, des coefficients strictement positifs et des références déclarées. |
 
 ### C. EnvironmentGrid
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Localiser les positions dans la grille, fournir la quantité exploitable (politique de tolérance), et être le **seul** composant qui écrit les stocks `Cell.substances`. |
-| **Données reçues** | `grid: Environment` (géométrie : `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`), `cells: Array[Cell]` (index = `cell_id`, voir 02 §5.5), `consumed_by_cell`, `produced_by_cell`, `renewal_rates`. |
-| **Données retournées** | `cell_id: int` ; quantité exploitable (`float`) ; `bool` de succès des opérations d'écriture. |
-| **Dépendances autorisées** | `Environment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration, 02 §6.1 et §8.2) ; ce composant ne reçoit pas le registre. |
-| **Dépendances interdites** | Conserver les produits d'un cycle comme disponibles dans ce même cycle ; calculer des allocations ; modifier les stocks hors des opérations ci-dessous. |
-| **Opérations** | Toutes sont **statiques** (aucun état interne ; géométrie et cellules passées explicitement). `cell_for_position(p: Vector3, grid: Environment) -> int` ; `exploitable_quantity(stock: float) -> float` ; `commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary[int, float]], produced_by_cell: Dictionary[int, Dictionary[int, float]]) -> bool` ; `apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary[int, float]]) -> bool` ; `verify_invariants(cells: Array[Cell]) -> bool`. |
-| **Effets de bord** | `commit_reactions` et `apply_renewal` modifient `cells[i].substances` **de façon atomique** : toutes les nouvelles valeurs sont calculées, validées, puis écrites ; en cas d'erreur, aucune cellule n'est modifiée (retour `false`). |
-| **Erreurs possibles** | Position non finie ; `cell_id` hors de [0, N−1] ; quantité ou taux négatif, NaN ou ±∞ ; stock final négatif ou non fini (erreur explicite, jamais de clamp). |
-| **Invariants garantis** | Stock comptable ≥ 0 et fini ; absence de clé = 0 UQS ; `exploitable_quantity(s) ≤ s` pour tout stock `s ≥ 0`. |
+| **Responsabilité** | Localiser les positions, lire les stocks par la politique de tolérance, et être le **seul** composant qui écrit `Cell.substances`. |
+| **Données reçues** | `grid: Environment` (géométrie), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell`, `produced_by_cell`, `renewal_rates`. |
+| **Données retournées** | `OpResult` : `int` (`cell_for_position`), `StockReading` (`read_stock`), `OK_EMPTY` (écritures réussies). |
+| **Dépendances autorisées** | `Environment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration et restauration, 02 §6.1 et §8.2). |
+| **Dépendances interdites** | Conserver les produits comme disponibles dans le même cycle ; calculer des allocations ; appliquer un seuil propre. |
+| **Opérations** | Toutes statiques (aucun état interne) : `cell_for_position`, `read_stock`, `commit_reactions`, `apply_renewal`, `verify_invariants` (§6). |
+| **Effets de bord** | `commit_reactions` et `apply_renewal` ne modifient que les cellules de `next` ; calcul complet des nouvelles valeurs, validation, puis écriture. En cas d'erreur, aucune cellule n'est modifiée. |
+| **Erreurs possibles** | `INVALID_VALUE` (position non finie ; quantité ou taux négatif, NaN, ±∞) ; `INVALID_CELL` ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (stock final négatif ou non fini ; jamais de clamp). |
+| **Invariants garantis** | Stock comptable fini et ≥ 0 ; absence de clé = 0 UQS ; `StockReading` : `stock_real = exploitable + neutralized`, `0 ≤ exploitable ≤ stock_real`. |
 
-**Cellule de début de cycle** : `cell_for_position` calcule `cell_id` à partir de la position **avant** le déplacement du cycle (01 §9.1, §11.1 étape 2 ; T-11).
+**Cellule de début de cycle.** `cell_for_position` est calculé à partir de la position **avant** le déplacement du cycle (01 §9.1, §11.1 étape 2 ; T-11).
 
-**Politique de tolérance** : `exploitable_quantity` est l'**unique** implémentation de la politique de quantité exploitable (01 §9.3, « politique centralisée »). Elle est appelée à la fois par `MetabolismEngine` (calcul de ξ_max) et par `ResourceAllocator` (calcul de Q(s)). Les seuils ne sont pas fixés (voir §10, point 1).
+**Lecture de stock et traçabilité (sujet A).** `read_stock(stock)` est l'**unique** implémentation de la politique de tolérance (01 §9.3). Elle est pure et retourne un `StockReading` :
+- `stock_real` : la quantité comptable reçue, sans modification ;
+- `exploitable` : la quantité utilisée par le calcul d'avancement (MetabolismEngine) **et** par l'allocation (ResourceAllocator) ;
+- `neutralized` : la quantité présente mais non prise en compte pendant le cycle.
+
+Selon 01 §9.3 et T-07/T-14, la neutralisation est **binaire** : un stock strictement positif situé sous le seuil est entièrement neutralisé (`exploitable = 0`, `neutralized = stock_real`) ; un stock au-dessus du seuil ne l'est pas (`exploitable = stock_real`, `neutralized = 0`). Aucune neutralisation partielle n'est définie dans les documents de référence, et ce document n'en invente pas. La convention pour un stock exactement égal au seuil et la valeur du seuil ne sont pas fixées (§10, point 1).
+
+Propriétés garanties :
+- une quantité neutralisée reste dans `stock_real` ; elle n'est ni consommée, ni produite, ni supprimée ;
+- elle n'entre dans aucune demande réactionnelle (les demandes sont calculées avec `exploitable`) ;
+- `read_stock` ne modifie aucun stock et ne cumule rien : la neutralisation est recalculée à chaque cycle à partir du stock courant (01 §9.3, T-14) ;
+- le bilan matière de `commit_reactions` utilise `stock_real`, les consommations et les productions effectives (ξ > 0).
 
 ### D. MetabolismEngine
 
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Évaluer les réactions candidates (ξ_max), construire les demandes réactionnelles complètes, puis interpréter les avancements accordés : productions et énergie. |
-| **Données reçues** | `organisms: Array[Organism]`, `cell_ids: Dictionary[int, int]` (organisme → cellule de début de cycle), `cells: Array[Cell]` (lecture seule), `reactions_by_id: Dictionary[int, MetabolicReaction]`, `AllocationResult`. |
-| **Données retournées** | `Array[ReactionRequest]` ; `Dictionary[int, Dictionary[int, float]]` (`produced_by_cell`) ; `float` (gain ou dissipation d'énergie). |
-| **Dépendances autorisées** | `EnvironmentGrid` (fonction `exploitable_quantity`), `MetabolicReaction`, `Organism`, `Cell` (lecture), `ReactionRequest`, `AllocationResult`. |
-| **Dépendances interdites** | Résoudre la concurrence ou calculer une allocation (c'est le rôle de `ResourceAllocator`) ; écrire dans les stocks ; utiliser `initial_stocks`. |
-| **Opérations** | `compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> float` ; `build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> ReactionRequest` ; `build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> Array[ReactionRequest]` ; `compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> Dictionary[int, Dictionary[int, float]]` ; `total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> float` ; `energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> float`. |
-| **Effets de bord** | Aucun sur l'état de simulation. Les résultats sont retournés, jamais écrits. |
-| **Erreurs possibles** | Réaction sans produit (ne devrait pas exister après validation) ; `xi_max` négatif ou non fini (erreur, pas de clamp) ; `cell_id` absent de `cells`. |
-| **Invariants garantis** | Pour chaque demande : `xi_max = 0` si `limite_debit = 0` ou si un réactif a une quantité exploitable nulle ; `required_quantity = xi_max × coefficient`. |
+| **Données reçues** | `organisms`, `cell_ids` (organisme → cellule de début de cycle), `cells` (lecture seule), `reactions_by_id`, `AllocationResult`. |
+| **Données retournées** | `OpResult` : `ReactionRequest` (`build_request`), `Array[ReactionRequest]` (`build_requests`), `Dictionary` des productions (`compute_productions`), `float` d'énergie. |
+| **Dépendances autorisées** | `EnvironmentGrid.read_stock`, `MetabolicReaction`, `Organism`, `Cell` (lecture), `ReactionRequest`, `AllocationResult`. |
+| **Dépendances interdites** | Résoudre la concurrence ou allouer (rôle de `ResourceAllocator`) ; écrire les stocks ; lire `initial_stocks`. |
+| **Opérations** | `compute_xi_max`, `build_request`, `build_requests`, `compute_productions`, `total_energy_gain`, `energy_dissipated` (§6). |
+| **Erreurs possibles** | `INVALID_CONFIG` (réaction sans produit) ; `NUMERIC_OVERFLOW` ; `INVALID_CELL` ; `INVALID_VALUE` (xi_max négatif ou non fini). Aucun clamp. |
+| **Invariants garantis** | `xi_max = 0` si `limite_debit = 0` ou si un réactif a une quantité exploitable nulle ; `required_quantity = xi_max × coefficient`. |
 
-**Calcul de ξ_max** (05 §6.2) : pour chaque réactif `s`, `Q(s) = exploitable_quantity(cell.substances[s])` (0 si la clé est absente). Si `limite_debit ≤ 0`, `xi_max = 0`. Sinon `xi_max = min(limite_debit, min_s Q(s) / a(s))`.
+**Calcul de ξ_max** (05 §6.2) : pour chaque réactif `s`, `Q(s) = read_stock(cell.substances[s]).exploitable` (0 si la clé est absente). Si `limite_debit ≤ 0`, `xi_max = 0`. Sinon `xi_max = min(limite_debit, min_s Q(s) / a(s))`.
 
-**Énergie** (01 §6.2, §6.6.4) : `gain = ξ_effective × energie_attribuee_par_UR × fraction_recuperee` ; `dissipée = ξ_effective × energie_attribuee_par_UR × (1 − fraction_recuperee)`. `energy_dissipated` n'est pas stockée.
+**Énergie** (01 §6.2, §6.6.4) : `gain = xi_effective × energie_attribuee_par_UR × fraction_recuperee` ; `dissipée = xi_effective × energie_attribuee_par_UR × (1 − fraction_recuperee)`. La dissipation n'est pas stockée.
 
 ### E. ResourceAllocator
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Résoudre simultanément toutes les demandes concurrentes de chaque couple `(cell_id, substance_id)`, calculer l'avancement effectif unique de chaque réaction, déterminer les consommations, et garantir le respect des stocks. |
-| **Données reçues** | `requests: Array[ReactionRequest]` (demandes complètes du cycle) ; `cells: Array[Cell]` (**stocks courants** de début de cycle, lecture seule). **Aucun `initial_stocks`.** |
-| **Données retournées** | `AllocationResult` (ou `null` en cas d'erreur). |
-| **Dépendances autorisées** | `ReactionRequest`, `Cell` (lecture), `EnvironmentGrid.exploitable_quantity`. |
-| **Dépendances interdites** | Écrire dans les stocks ; calculer des productions ou de l'énergie ; utiliser un identifiant comme critère de priorité ; calculer ξ_max (fait par `MetabolismEngine`). |
-| **Opérations** | `resolve_concurrent(requests: Array[ReactionRequest], cells: Array[Cell]) -> AllocationResult`. |
-| **Effets de bord** | Aucun. La fonction est pure : elle ne modifie ni les demandes ni les cellules. |
-| **Erreurs possibles** | Demande invalide (aucun réactif, réactif dupliqué, coefficient ≤ 0, `xi_max` non fini ou négatif, `cell_id` hors plage) ; somme ou produit intermédiaire non fini (dépassement numérique) ; `C_total(s) > Q(s)` au-delà de la tolérance documentée. En cas d'erreur, `null` est retourné et rien n'est écrit. |
-| **Invariants garantis** | Une seule valeur `xi_effective` par réaction, identique pour tous ses réactifs ; `0 ≤ xi_effective ≤ xi_max` ; `Σ C(r,s) ≤ Q(s)` pour chaque couple `(cell_id, s)` ; `xi_max ≤ limite_debit` (propriété héritée de `MetabolismEngine`). |
+| **Responsabilité** | Résoudre simultanément les demandes concurrentes de chaque couple `(cell_id, substance_id)`, calculer l'avancement effectif unique de chaque réaction, déterminer les consommations, garantir le respect des stocks. |
+| **Données reçues** | `requests: Array[ReactionRequest]` ; `cells: Array[Cell]` (**stocks courants** de début de cycle, lecture seule). **Aucun `initial_stocks`.** |
+| **Données retournées** | `OpResult` contenant un `AllocationResult`. |
+| **Dépendances autorisées** | `ReactionRequest`, `Cell` (lecture), `EnvironmentGrid.read_stock`. |
+| **Dépendances interdites** | Écrire dans les stocks ; calculer productions ou énergie ; utiliser un identifiant comme priorité ; calculer ξ_max. |
+| **Opérations** | `resolve_concurrent` (§6). |
+| **Effets de bord** | Aucun. La fonction est pure. |
+| **Erreurs possibles** | `INVALID_REQUEST` (aucun réactif, réactif dupliqué, coefficient ≤ 0, `cell_id` hors plage, `xi_max` négatif ou non fini) ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (`C_total > Q` au-delà de la tolérance documentée). En cas d'erreur, rien n'est écrit. |
+| **Invariants garantis** | Une seule valeur `xi_effective` par réaction, identique pour tous ses réactifs ; `0 ≤ xi_effective ≤ xi_max` ; `Σ C(r,s) ≤ Q(s)` pour chaque `(cell_id, s)`. |
 
-**Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, `required_quantity(r,s) = xi_max(r) × a(r,s)`.
+**Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, et `required_quantity(r,s) = xi_max(r) × a(r,s)`.
 
-1. **Agrégation** par couple `(c, s)` : `D(c,s) = Σ required_quantity(r,s)` sur toutes les demandes de la cellule `c` qui consomment `s`. `Q(c,s) = exploitable_quantity(stock_courant(c,s))`.
-2. **Facteur commun** par couple (05 §6.3) : `f(c,s) = 1` si `D(c,s) ≤ Q(c,s)` ; `f(c,s) = Q(c,s) / D(c,s)` sinon. Si `D(c,s) = 0`, aucune demande positive ne porte sur `s` et `f(c,s)` n'intervient dans aucun calcul (voir §10, point 2).
-3. **Avancement alloué** par réactif : `ξ_alloué(r,s) = xi_max(r) × f(c,s)`.
+1. **Agrégation** par couple `(c, s)` : `D(c,s) = Σ required_quantity(r,s)` sur les demandes de `c` qui consomment `s`. `Q(c,s) = read_stock(stock_courant(c,s)).exploitable` ; `N(c,s) = read_stock(...).neutralized`.
+2. **Facteur commun** (05 §6.3) : `f(c,s) = 1` si `D(c,s) ≤ Q(c,s)` ; `f(c,s) = Q(c,s) / D(c,s)` sinon. Si `D(c,s) = 0`, aucune demande positive ne porte sur `s` et `f` n'intervient dans aucun calcul (§10, point 2).
+3. **Avancement alloué** : `ξ_alloué(r,s) = xi_max(r) × f(c,s)`.
 4. **Avancement effectif unique** (05 §6.4) : `xi_effective(r) = min_s ξ_alloué(r,s)`.
-5. **Consommation** : `C(r,s) = xi_effective(r) × a(r,s)` ; `C_total(c,s) = Σ C(r,s)` (UQS).
-6. **Contrôle** : toutes les valeurs sont finies ; `C_total(c,s) ≤ Q(c,s)`. Un dépassement hors tolérance est une erreur, jamais une correction silencieuse (01 §9.3 ; 05 §5, §6.10).
+5. **Consommation** : `C(r,s) = xi_effective(r) × a(r,s)` ; `C_total(c,s) = Σ C(r,s)`.
+6. **Contrôle** : valeurs finies ; `C_total(c,s) ≤ Q(c,s) ≤ stock_real(c,s)`. Un dépassement hors tolérance est une erreur, jamais une correction (01 §9.3).
+7. **Traçabilité** : `neutralized_by_cell[c][s] = N(c,s)` pour les substances demandées. Cette valeur est retournée dans `AllocationResult` ; elle n'est pas stockée dans l'état.
 
 **Indépendance à l'ordre d'entrée (démonstration).**
-
 - `D(c,s)` est une somme sur l'**ensemble** des demandes concernées ; `f(c,s)` ne dépend que de `D(c,s)` et de `Q(c,s)`.
 - `xi_effective(r)` est un minimum de termes `xi_max(r) × f(c,s)` ; un minimum et un produit par un facteur ne dépendent pas de l'ordre des arguments.
 - `C_total(c,s)` est une somme sur un ensemble.
 
-Donc, en arithmétique exacte, deux ordres d'entrée donnent **les mêmes** `xi_effective` et `C_total`. En arithmétique flottante, l'addition n'est pas associative : l'ordre de sommation est donc **fixé** par un tri canonique (`cell_id`, puis `organism_id`, puis `reaction_id`) appliqué avant les sommes. Ce tri ne sert qu'à stabiliser les arrondis ; il ne modifie aucune répartition, car aucune comparaison d'identifiants n'intervient dans `f` ni dans `xi_effective`. Le tri détermine aussi l'ordre de `AllocationResult.allocations`, sans signification de priorité.
+En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`, `C_total` et `N`. En flottant, l'addition n'est pas associative : l'ordre de sommation est donc **fixé** par un tri canonique (`cell_id`, puis `organism_id`, puis `reaction_id`) appliqué avant les sommes. Ce tri ne stabilise que les arrondis ; il ne modifie aucune répartition, car aucune comparaison d'identifiants n'intervient dans `f` ni dans `xi_effective`. Il fixe aussi l'ordre de `AllocationResult.allocations`, sans signification de priorité.
 
-**Ce que la méthode n'est pas.** Il ne s'agit pas d'une allocation séquentielle (servir une demande après l'autre) : toutes les demandes sont prises en compte simultanément. Aucune optimisation globale n'est réalisée (05 §6.11) : les quantités non consommées restent dans le stock.
+**Ce que la méthode n'est pas.** Ce n'est pas une allocation séquentielle : toutes les demandes sont prises en compte simultanément. Aucune optimisation globale n'est réalisée (05 §6.11) : les quantités non consommées restent dans le stock.
 
 ### F. MovementSystem
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Calculer le déplacement d'un organisme pendant le cycle, borner la position aux limites du monde et retourner la distance réelle. |
-| **Données reçues** | `organism: Organism` (position et direction de début de cycle), `cfg: SimulationConfig` (`movement_speed`, `dt`, `grid.world_min`, `grid.world_max`). |
-| **Données retournées** | `float` : `distance_réelle` (m). |
+| **Responsabilité** | Calculer le déplacement d'un organisme pendant le cycle, borner la position tentative aux limites du monde, retourner la distance réelle. |
+| **Données reçues** | `organism` (position et direction de début de cycle, dans `next`), `cfg` (`movement_speed`, `dt`, `grid.world_min`, `grid.world_max`). |
+| **Données retournées** | `OpResult` contenant `distance_réelle` (m). |
 | **Dépendances autorisées** | `Organism`, `SimulationConfig`. |
-| **Dépendances interdites** | Calculer les coûts énergétiques (fait par `EnergySystem`) ; gérer la mortalité ; décrémenter les compteurs de direction (fait par `SimulationEngine`). |
-| **Opérations** | `move(organism: Organism, cfg: SimulationConfig) -> float` |
-| **Effets de bord** | Mise à jour de `organism.position`. |
-| **Erreurs possibles** | Direction non finie, nulle ou non normalisée (ne doit pas se produire : validée par configuration ou par `RandomService`) ; position hors du volume (rejet, 01 T-16). |
+| **Dépendances interdites** | Calculer les coûts énergétiques (`EnergySystem`) ; gérer la mortalité ; décrémenter les compteurs de direction (`SimulationEngine`). |
+| **Opérations** | `move` (§6). |
+| **Effets de bord** | Met à jour `organism.position` (objet de `next` uniquement). |
+| **Erreurs possibles** | `INVALID_VALUE` (direction non finie, nulle ou non unitaire ; position non finie ou hors volume à l'entrée) ; `INVALID_CONFIG` (`movement_speed` ou `dt` négatif ou non fini). |
 | **Invariants garantis** | `position` reste dans `[world_min, world_max]` (clamp de la **position tentative**, 01 §10.3) ; `distance_réelle = ‖position_finale − position_initiale‖`. |
 
 **Étapes** (01 §10.3) : `distance_proposée = movement_speed × dt` ; `position_tentative = position + direction × distance_proposée` ; `position_finale = clamp(position_tentative, world_min, world_max)` ; `distance_réelle = ‖position_finale − position_initiale‖` ; `position = position_finale`. La direction n'est pas réfléchie.
@@ -134,63 +179,63 @@ Donc, en arithmétique exacte, deux ordres d'entrée donnent **les mêmes** `xi_
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Calculer les dépenses du cycle (maintenance, déplacement), appliquer le bilan net unique des réserves et déterminer la mortalité énergétique. |
-| **Données reçues** | `cfg: SimulationConfig`, `organism: Organism`, `reserves_debut: float` (réserves de l'organisme au début du cycle), `gain: float` (fourni par `MetabolismEngine.total_energy_gain`), `distance_m: float` (fourni par `MovementSystem.move`). |
-| **Données retournées** | `float` : coût de maintenance ; `float` : coût de déplacement ; aucune valeur pour `apply_balance`. |
+| **Responsabilité** | Calculer les dépenses du cycle (maintenance, déplacement), appliquer le bilan net unique des réserves, déterminer la mortalité énergétique. |
+| **Données reçues** | `cfg`, `organism` (dans `next`), `reserves_debut` (réserves de l'organisme au début du cycle), `gain` (fourni par `MetabolismEngine.total_energy_gain`), `distance_m` (fourni par `MovementSystem.move`). |
+| **Données retournées** | `OpResult` : `float` (`maintenance_cost`, `displacement_cost`) ; `OK_EMPTY` (`apply_balance`). |
 | **Dépendances autorisées** | `SimulationConfig`, `Organism`. |
-| **Dépendances interdites** | Calculer les gains issus des réactions (ce serait dupliquer `MetabolismEngine`) ; calculer la reproduction ; modifier les stocks environnementaux. |
-| **Opérations** | `maintenance_cost(cfg: SimulationConfig) -> float` (= `maintenance_cost_per_second × dt`) ; `displacement_cost(cfg: SimulationConfig, distance_m: float) -> float` (= `movement_cost × distance_m`) ; `apply_balance(organism: Organism, reserves_debut: float, gain: float, depense: float, reserves_max: float) -> void`. |
-| **Effets de bord** | `apply_balance` met à jour `organism.reserves` et `organism.alive`. |
-| **Erreurs possibles** | Valeur non finie ; coût négatif (rejet de configuration). |
+| **Dépendances interdites** | Calculer les gains des réactions (duplication de `MetabolismEngine`) ; calculer la reproduction ; modifier les stocks environnementaux. |
+| **Opérations** | `maintenance_cost`, `displacement_cost`, `apply_balance` (§6). |
+| **Effets de bord** | `apply_balance` met à jour `organism.reserves` et `organism.alive` (objet de `next`). |
+| **Erreurs possibles** | `INVALID_VALUE` (valeur non finie, coût négatif) ; `INVALID_CONFIG`. |
 | **Invariants garantis** | Un seul bornage par cycle : `reserves = clamp(reserves_debut + gain − depense, 0, reserves_max)` (01 §6.5, T-02) ; si `reserves ≤ 0`, `alive = false` (T-03). |
 
-**Note de nomenclature.** 01 §6.2 et §6.5 écrivent « réserves_initiales » pour la réserve de début de cycle d'un organisme, alors que `reserves_initiales` désigne aussi le paramètre de création (01 §15.1). Ce document utilise `reserves_debut` pour la première grandeur. Voir §10, point 3.
+**Note de nomenclature.** 01 §6.2 et §6.5 écrivent « réserves_initiales » pour la réserve de début de cycle, alors que `reserves_initiales` désigne aussi le paramètre de création (01 §15.1). Ce document utilise `reserves_debut` (§10, point 3).
 
 ### H. SimulationEngine
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Orchestrer le cycle complet, imposer l'ordre des phases, lire l'état initial, appeler les composants dans l'ordre, assurer la cohérence des mises à jour et la cohérence du compteur de cycle. |
+| **Responsabilité** | Orchestrer le cycle, imposer l'ordre des phases, lire l'état initial, écrire uniquement dans `next`, assurer la cohérence du compteur de cycle. |
 | **Données reçues** | `initial: SimulationState` (photographie de début de cycle, **jamais modifiée**). |
-| **Données retournées** | `SimulationState` (état du cycle suivant), ou `null` si le cycle est refusé. |
+| **Données retournées** | `OpResult` contenant le `SimulationState` suivant, ou `ERROR`. |
 | **Dépendances autorisées** | Tous les composants ci-dessus, `RandomService`, `SimulationState`. |
-| **Dépendances interdites** | Contenir des formules métier (réactions, allocation, déplacement, énergie) : elles sont déléguées aux composants. |
-| **Opérations** | `run_cycle(initial: SimulationState) -> SimulationState` (`null` en cas d'erreur). |
-| **Effets de bord** | Construit `next` par copie profonde de `initial` (`SimulationState.duplicate_state()`), puis le retourne en cas de succès. En cas d'erreur, `null` est retourné et l'état d'entrée reste intact. |
-| **Erreurs possibles** | Toute erreur d'un composant (propagée : le cycle est refusé) ; `RNG_error` (vecteur de direction invalide) ; violation d'invariant de stock. |
-| **Invariants garantis** | Les lectures ont lieu sur `initial` (phases 1 à 3) ; les écritures ont lieu sur `next` (phases 4 à 13) ; `absolute_cycle` est incrémenté d'exactement 1 ; ordre des organismes : `id` croissant. |
-
-Le cycle détaillé est décrit en section 4.
+| **Dépendances interdites** | Contenir des formules métier : elles sont déléguées aux composants. |
+| **Opérations** | `run_cycle` (§6). |
+| **Effets de bord** | Construit `next` par copie profonde de `initial` ; retourne `next` seulement si toutes les phases réussissent. |
+| **Erreurs possibles** | Toute erreur d'un composant, propagée sans modification ; `RNG_INVALID` (direction brute invalide) ; `INVARIANT_VIOLATION`. |
+| **Invariants garantis** | Lectures sur `initial` (phases 1 à 3) ; écritures sur `next` (phases 4 à 13) ; `absolute_cycle` augmenté de exactement 1 ; organismes traités par `id` croissant. |
 
 ### I. RandomService
 
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Produire les nouvelles directions lors d'un renouvellement, selon la stratégie Option 2 (aucun état persistant). |
-| **Données reçues** | `seed: int` (issue de `SimulationConfig.seed`), `organism_id: int`, `cycle: int` (cycle absolu), `context_index: int`. |
-| **Données retournées** | `Vector3` : direction unitaire. `Vector3.ZERO` signale un tirage invalide (`RNG_error`). |
+| **Données reçues** | `seed: int` (`SimulationConfig.seed`), `organism_id: int`, `cycle: int` (cycle absolu), `context_index: int`. |
+| **Données retournées** | `OpResult` contenant un `Vector3` unitaire. |
 | **Dépendances autorisées** | Aucune autre structure. |
 | **Dépendances interdites** | Conserver un état entre deux tirages (`rng_state`) ; choisir une autre stratégie. |
-| **Opérations** | `draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> Vector3`. |
+| **Opérations** | `draw_direction` (§6). |
 | **Effets de bord** | Aucun. |
-| **Erreurs possibles** | Vecteur brut nul ou non fini : **aucune** direction de remplacement, signal `RNG_error` (01 §10.2, Cas B). |
-| **Invariants garantis** | Identifiant d'événement : `seed + organism_id + cycle + "direction_renewal" + context_index` (01 §12.1) ; mêmes entrées → même direction. |
+| **Erreurs possibles** | `RNG_INVALID` : vecteur brut nul ou non fini. Aucune direction de remplacement (01 §10.2, Cas B). |
+| **Invariants garantis** | Identifiant d'événement : `seed + organism_id + cycle + "direction_renewal" + context_index` (01 §12.1) ; mêmes entrées, même direction. |
 
-**Note.** La fonction de dérivation (par exemple une fonction de hachage de l'identifiant d'événement) n'est pas fixée ici ; 01 §12 la renvoie à l'implémentation et à ses tests.
+La fonction de dérivation (par exemple une fonction de hachage de l'identifiant d'événement) n'est pas fixée ici : 01 §12 la renvoie à l'implémentation et à ses tests.
 
 ### J. SimulationState / SaveService
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Représenter un état complet, le sauvegarder et le restaurer avec les contrôles de cohérence. |
-| **Données reçues** | `SimulationState` (sérialisation) ; chaîne JSON, `SubstanceRegistry`, `SimulationConfig` chargés (restauration). |
-| **Données retournées** | `String` (JSON) ; `SimulationState` restauré, ou `null` avec erreur. |
-| **Dépendances autorisées** | `SimulationState`, `SubstanceRegistry`, `SimulationConfig`. |
-| **Dépendances interdites** | Contenir de la logique biologique. |
-| **Opérations** | `to_json(state: SimulationState) -> String` ; `from_json(json: String, registry: SubstanceRegistry, cfg: SimulationConfig) -> SimulationState`. |
+| **Responsabilité** | Sauvegarder et restaurer un état **autonome** avec les contrôles de cohérence de 02 §8.2. |
+| **Données reçues** | `SimulationState` (sauvegarde) ; chaîne JSON (restauration). |
+| **Données retournées** | `OpResult` : `String` (`to_json`), `SimulationState` (`from_json`). |
+| **Dépendances autorisées** | `SimulationState`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid` (`verify_invariants`). |
+| **Dépendances interdites** | Logique biologique ; valeurs par défaut pour les champs manquants. |
+| **Opérations** | `to_json`, `from_json` (§6). |
 | **Effets de bord** | Aucun sur l'état en mémoire. |
-| **Erreurs possibles** | Format inconnu ; champ obligatoire absent ; `unknown_substance` ; `invalid_cell` ; `config_mismatch` ; valeur invalide ; version incompatible (02 §8.1, §8.2). |
-| **Invariants garantis** | Pas de substitution silencieuse ; valeurs restaurées revalidées ; aucun `rng_state`. |
+| **Erreurs possibles** | `FORMAT_UNKNOWN`, `FORMAT_INCOMPATIBLE`, `MISSING_FIELD`, `INVALID_TYPE`, `UNKNOWN_SUBSTANCE`, `INVALID_CELL`, `INVALID_VALUE`, `INVALID_CONFIG`, `INVARIANT_VIOLATION` (02 §8.1). |
+| **Invariants garantis** | Aucun état restauré sans passer tous les contrôles ; un état invalide n'est jamais sérialisé ; aucun `rng_state` ; aucune restauration forcée. |
+
+**Restauration refusée** : l'`OpResult` est en `ERROR`, la catégorie et le contexte désignent la donnée concernée, aucun état n'est exposé et le fichier source n'est pas modifié.
 
 ---
 
@@ -217,86 +262,78 @@ graph TD
 
 ## 4. Séquence d'un cycle complet (ordre canonique)
 
-Pseudo-code en GDScript simplifié. Les appels correspondent exactement aux signatures de la section 6. `initial` n'est jamais modifié ; toutes les écritures portent sur `next`.
+Pseudo-code GDScript simplifié. `try(r)` désigne : « si `r` est `ERROR`, retourner `r` ; sinon utiliser `r.value` ». Les appels correspondent exactement aux signatures de la section 6. `initial` n'est jamais modifié ; toutes les mutations portent sur `next`.
 
 Accesseurs utilisés sans détail : `cfg_reactions_by_id` (dictionnaire `reaction_id → MetabolicReaction`, construit une fois à partir de `cfg.reactions` après validation), `initial.alive_organisms_sorted()` (organismes vivants, `id` croissant), `next.get_organism(id)`, `initial.duplicate_state()` (copie profonde).
 
 ```gdscript
-func run_cycle(initial: SimulationState) -> SimulationState:
+func run_cycle(initial: SimulationState) -> OpResult:
     var cfg: SimulationConfig = initial.config
-    var next: SimulationState = initial.duplicate_state()     # copie profonde
-    var alive_orgs: Array[Organism] = initial.alive_organisms_sorted()   # tri par id croissant
+    var next: SimulationState = initial.duplicate_state()     # seul objet modifié
+    var alive_orgs: Array[Organism] = initial.alive_organisms_sorted()
     var cycle: int = initial.absolute_cycle
 
-    # Phase 1 — Lecture de l'état initial : cellule de début de cycle (avant tout déplacement)
+    # Phase 1 — Lecture de l'état initial : cellule de début de cycle (avant déplacement)
     var cell_ids: Dictionary[int, int] = {}
     for org in alive_orgs:
-        cell_ids[org.id] = EnvironmentGrid.cell_for_position(org.position, cfg.grid)
+        cell_ids[org.id] = try(EnvironmentGrid.cell_for_position(org.position, cfg.grid))
 
-    # Phase 2 — Demandes réactionnelles complètes (lecture seule de initial.environment.cells)
-    var requests: Array[ReactionRequest] = metabolism.build_requests(alive_orgs, cell_ids, initial.environment.cells, cfg_reactions_by_id)
+    # Phase 2 — Demandes réactionnelles complètes (lecture seule de initial)
+    var requests: Array[ReactionRequest] = try(metabolism.build_requests(alive_orgs, cell_ids, initial.environment.cells, cfg_reactions_by_id))
 
-    # Phase 3 — Allocation concurrente simultanée par (cell_id, substance_id) (lecture seule)
-    var result: AllocationResult = allocator.resolve_concurrent(requests, initial.environment.cells)
-    if result == null:
-        return null
+    # Phase 3 — Allocation concurrente par (cell_id, substance_id) (pure)
+    var result: AllocationResult = try(allocator.resolve_concurrent(requests, initial.environment.cells))
 
-    # Phase 4 — Consommations et productions : une seule mise à jour par cellule
-    var produced: Dictionary[int, Dictionary[int, float]] = metabolism.compute_productions(result, cfg_reactions_by_id)
-    if not EnvironmentGrid.commit_reactions(next.environment.cells, result.consumed_by_cell, produced):
-        return null
+    # Phase 4 — Consommations et productions : une écriture par cellule, dans next
+    var produced: Dictionary[int, Dictionary[int, float]] = try(metabolism.compute_productions(result, cfg_reactions_by_id))
+    try(EnvironmentGrid.commit_reactions(next.environment.cells, result.consumed_by_cell, produced))
 
     # Phase 5 — Renouvellement externe, après les réactions, une fois par cycle
-    if not EnvironmentGrid.apply_renewal(next.environment.cells, cfg.renewal_rates):
-        return null
+    try(EnvironmentGrid.apply_renewal(next.environment.cells, cfg.renewal_rates))
 
-    # Phase 6 — Invariants de stock (finitude, non-négativité)
-    if not EnvironmentGrid.verify_invariants(next.environment.cells):
-        return null
+    # Phase 6 — Invariants de stock
+    try(EnvironmentGrid.verify_invariants(next.environment.cells))
 
-    # Phases 7 à 13 — par organisme vivant au début du cycle, ordre id croissant
+    # Phases 7 à 13 — par organisme vivant au début du cycle, id croissant
     for org0 in alive_orgs:
         var org: Organism = next.get_organism(org0.id)
 
         # Phase 7 — Énergie récupérée (issue des seules réactions allouées)
-        var gain: float = metabolism.total_energy_gain(org0.id, result, cfg_reactions_by_id)
+        var gain: float = try(metabolism.total_energy_gain(org0.id, result, cfg_reactions_by_id))
 
         # Phase 8 — Maintenance
-        var maintenance: float = EnergySystem.maintenance_cost(cfg)
+        var maintenance: float = try(EnergySystem.maintenance_cost(cfg))
 
-        # Phase 9 — Déplacement (position mise à jour ; coût calculé ensuite)
-        var distance: float = MovementSystem.move(org, cfg)
-        var displacement: float = EnergySystem.displacement_cost(cfg, distance)
+        # Phase 9 — Déplacement (position mise à jour dans next)
+        var distance: float = try(MovementSystem.move(org, cfg))
+        var displacement: float = try(EnergySystem.displacement_cost(cfg, distance))
 
         # Phase 10 — Bilan net unique des réserves, puis mortalité énergétique
-        EnergySystem.apply_balance(org, org0.reserves, gain, maintenance + displacement, cfg.reserves_max)
+        try(EnergySystem.apply_balance(org, org0.reserves, gain, maintenance + displacement, cfg.reserves_max))
 
         # Phase 11 — Historique : vivant au début du cycle
         org.cycles_lived = org0.cycles_lived + 1
 
-        # Phase 12 — Compteur de direction : uniquement pour les organismes encore vivants
+        # Phase 12 — Compteur de direction : organismes encore vivants uniquement
         if org.alive:
             org.direction_cycles_remaining = org0.direction_cycles_remaining - 1
 
         # Phase 13 — Renouvellement de direction si le compteur est épuisé
         if org.alive and org.direction_cycles_remaining <= 0:
-            var direction: Vector3 = RandomService.draw_direction(cfg.seed, org.id, cycle, 0)
-            if direction == Vector3.ZERO:
-                return null     # RNG_error : cycle refusé
+            var direction: Vector3 = try(RandomService.draw_direction(cfg.seed, org.id, cycle, 0))
             org.direction = direction
             org.direction_cycles_remaining = cfg.direction_persistence_cycles
 
     next.absolute_cycle = cycle + 1
-    return next
+    return OpResult.ok(next)
 ```
 
 **Justifications de l'ordre**
 - Les réactions utilisent la cellule et les stocks de début de cycle ; le déplacement intervient après (01 §11.1, T-11).
-- Les produits ne sont disponibles qu'au cycle suivant : ils sont écrits en phase 4, mais aucune lecture du cycle ne les voit (01 §9.4, T-10).
+- Les produits sont écrits en phase 4 mais ne sont lus par aucune phase du cycle (01 §9.4, T-10).
 - Le renouvellement est appliqué après les réactions (05 §7.3, §8.3) et ne dépend d'aucune allocation.
 - `cycles_lived` et la décrémentation de la direction ne concernent que les organismes vivants au début du cycle (01 §11.1, T-13).
-
----
+- Une erreur à n'importe quelle phase retourne `ERROR` : `next` est abandonné, `initial` est intact.
 
 ## 5. Tableau des responsabilités
 
@@ -317,54 +354,56 @@ func run_cycle(initial: SimulationState) -> SimulationState:
 
 ## 6. Signatures GDScript finales
 
+Source unique des signatures. Toute opération susceptible d'échouer retourne `OpResult` (§1.1). Les requêtes retournent une valeur directe.
+
 ```gdscript
 # SubstanceRegistry
-func register(sub: Substance) -> bool
-func get_substance(substance_id: int) -> Substance
-func is_declared(substance_id: int) -> bool
+func register(sub: Substance) -> OpResult                     # value : rien (OK_EMPTY)
+func get_substance(substance_id: int) -> Substance            # requête : null si absent
+func is_declared(substance_id: int) -> bool                   # requête
 
 # ReactionValidator
-func validate(reaction: MetabolicReaction) -> bool
-func validate_all(reactions: Array[MetabolicReaction]) -> bool
+func validate(reaction: MetabolicReaction) -> OpResult        # OK_EMPTY si valide
+func validate_all(reactions: Array[MetabolicReaction]) -> OpResult
 
 # EnvironmentGrid (fonctions statiques)
-static func cell_for_position(p: Vector3, grid: Environment) -> int
-static func exploitable_quantity(stock: float) -> float
-static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary[int, float]], produced_by_cell: Dictionary[int, Dictionary[int, float]]) -> bool
-static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary[int, float]]) -> bool
-static func verify_invariants(cells: Array[Cell]) -> bool
+static func cell_for_position(p: Vector3, grid: Environment) -> OpResult          # value : int
+static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur)
+static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary[int, float]], produced_by_cell: Dictionary[int, Dictionary[int, float]]) -> OpResult
+static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary[int, float]]) -> OpResult
+static func verify_invariants(cells: Array[Cell]) -> OpResult
 
 # MetabolismEngine
-func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> float
-func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> ReactionRequest
-func build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> Array[ReactionRequest]
-func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> Dictionary[int, Dictionary[int, float]]
-func total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> float
-func energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> float
+func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> OpResult                              # value : float
+func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> OpResult   # value : ReactionRequest
+func build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Array[ReactionRequest]
+func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary[int, Dictionary[int, float]]
+func total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : float
+func energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> OpResult   # value : float
 
 # ResourceAllocator
-func resolve_concurrent(requests: Array[ReactionRequest], cells: Array[Cell]) -> AllocationResult   # null si erreur
+func resolve_concurrent(requests: Array[ReactionRequest], cells: Array[Cell]) -> OpResult   # value : AllocationResult
 
 # MovementSystem (fonction statique)
-static func move(organism: Organism, cfg: SimulationConfig) -> float
+static func move(organism: Organism, cfg: SimulationConfig) -> OpResult                     # value : float (distance réelle, m)
 
 # EnergySystem (fonctions statiques)
-static func maintenance_cost(cfg: SimulationConfig) -> float
-static func displacement_cost(cfg: SimulationConfig, distance_m: float) -> float
-static func apply_balance(organism: Organism, reserves_debut: float, gain: float, depense: float, reserves_max: float) -> void
+static func maintenance_cost(cfg: SimulationConfig) -> OpResult                              # value : float
+static func displacement_cost(cfg: SimulationConfig, distance_m: float) -> OpResult          # value : float
+static func apply_balance(organism: Organism, reserves_debut: float, gain: float, depense: float, reserves_max: float) -> OpResult   # OK_EMPTY
 
 # RandomService (fonction statique)
-static func draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> Vector3
+static func draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> OpResult   # value : Vector3 unitaire
 
 # SimulationEngine
-func run_cycle(initial: SimulationState) -> SimulationState   # null si erreur
+func run_cycle(initial: SimulationState) -> OpResult                                         # value : SimulationState
 
-# SimulationState / SaveService
-func to_json(state: SimulationState) -> String
-func from_json(json: String, registry: SubstanceRegistry, cfg: SimulationConfig) -> SimulationState   # null si refus
+# SimulationState / SaveService (fonctions statiques)
+static func to_json(state: SimulationState) -> OpResult                                      # value : String
+static func from_json(json: String) -> OpResult                                              # value : SimulationState
 ```
 
-**Structures transportées** (définies dans 02 §3.8) : `ReactantDemand` (`substance_id`, `coefficient` UQS/UR, `required_quantity` UQS) ; `ReactionRequest` (`organism_id`, `reaction_id`, `cell_id`, `xi_max` UR, `reactants`) ; `ReactionAllocation` (`organism_id`, `reaction_id`, `cell_id`, `xi_effective` UR) ; `AllocationResult` (`allocations`, `consumed_by_cell` UQS).
+**Structures transportées** (02 §3.8 et §3.9) : `ReactantDemand` (`substance_id`, `coefficient` UQS/UR, `required_quantity` UQS/cycle) ; `ReactionRequest` (`organism_id`, `reaction_id`, `cell_id`, `xi_max` UR/cycle, `reactants`) ; `ReactionAllocation` (`organism_id`, `reaction_id`, `cell_id`, `xi_effective` UR/cycle) ; `AllocationResult` (`allocations`, `consumed_by_cell` UQS, `neutralized_by_cell` UQS) ; `StockReading` (`stock_real`, `exploitable`, `neutralized`) ; `OpResult`.
 
 ---
 
@@ -372,35 +411,39 @@ func from_json(json: String, registry: SubstanceRegistry, cfg: SimulationConfig)
 
 1. **Stratégie RNG** → Option 2 : génération déterministe par événement, sans état persistant. Identifiant : `seed + organism_id + cycle + event_type + context_index`.
 2. **Grille 3D** → confirmée ; `grid_origin = world_min` ; stocks partagés par les organismes d'une même cellule ; aucun partage entre cellules.
-3. **Seuils de tolérance** → par domaine, centralisés dans `EnvironmentGrid.exploitable_quantity` ; valeurs à fixer à l'implémentation (§10).
+3. **Seuils de tolérance** → par domaine, centralisés dans `EnvironmentGrid.read_stock` ; valeurs à fixer à l'implémentation (§10).
 4. **Renouvellement** → `renewal_rates[cell_id][substance_id]` en UQS/cycle, appliqué une fois par cycle, sans multiplication par `cycle_duration` (05 §7.3) ; appliqué après les réactions.
 5. **Allocation** → simultanée, par couple `(cell_id, substance_id)`, facteur commun par couple, un seul `xi_effective` par réaction (05 §6). Aucune allocation séquentielle, aucune priorité par identifiant.
 6. **Responsabilités** → `MetabolismEngine` évalue, construit les demandes, interprète ; `ResourceAllocator` résout et consomme ; `EnvironmentGrid` seul écrit ; `SimulationEngine` orchestre. Aucune méthode `allocate()` n'existe.
 7. **Version du format de sauvegarde** → 1.
+8. **Erreurs** → convention `OpResult` homogène (§1.1) : succès, succès vide, erreur catégorisée ; aucune valeur par défaut masquant un échec. *Proposition soumise à validation.*
+9. **Neutralisation** → traçabilité par `StockReading` et `neutralized_by_cell` ; calcul pur ; aucun cumul entre cycles (01 §9.3). *Conforme à 01 ; aucun seuil ajouté.*
+10. **Persistance** → sauvegarde autonome, recommandée (02 §7.2). *Proposition soumise à validation, non ACCEPTED.*
 
 ---
 
 ## 8. Audit des contrats (vérification par relecture)
 
-Ces vérifications ont été faites par relecture croisée des signatures, du pseudo-code et des documents 01 et 05. Aucun code n'existe encore : aucun test n'a été exécuté.
+Vérifications faites par relecture croisée des signatures (§6), du pseudo-code (§4) et des documents 01 et 05. Aucun code n'existe : aucun test n'a été exécuté.
 
 | # | Critère | Résultat | Justification |
 |---|---------|----------|---------------|
-| 1 | Champs de configuration déclarés et cohérents | Vérifié | `grid`, `reactions`, `initial_stocks`, `renewal_rates` : mêmes noms dans 02 §1, §3.6, §4, §5.1 et 03 (02 §3.6). |
-| 2 | Stocks initiaux distincts des stocks courants | Vérifié | `initial_stocks` n'apparaît dans aucune signature de la section 6 ; le cycle lit `cells` (phases 1 à 3). |
-| 3 | Renouvellement en UQS/cycle, appliqué une fois | Vérifié | `apply_renewal(cells, renewal_rates)` en phase 5, sans facteur `cycle_duration` dans les signatures, le pseudo-code ni les exemples (le mot n'apparaît que dans les notes qui interdisent ce facteur). |
-| 4 | Demandes = réactions complètes | Vérifié | `ReactionRequest` porte `xi_max` et **tous** les réactifs (`ReactantDemand`). |
-| 5 | Un seul avancement effectif par réaction | Vérifié | `ReactionAllocation.xi_effective` est un champ unique ; `min_s` calculé une fois par réaction (E, étape 4). |
-| 6 | Consommations cohérentes avec cet avancement | Vérifié | `C(r,s) = xi_effective(r) × a(r,s)` ; seul `ResourceAllocator` calcule les consommations. |
-| 7 | Allocation par couple `(cell_id, substance_id)` | Vérifié | `D(c,s)`, `Q(c,s)`, `f(c,s)` ; les stocks de deux cellules ne sont jamais agrégés (exemple §9.3). |
-| 8 | Indépendance à l'ordre d'entrée | Vérifié (arithmétique exacte) ; ordre de sommation fixé en flottant | Démonstration en E ; exemple §9.4. Le résultat bit à bit n'est pas promis (01 §9.3). |
-| 9 | Aucun identifiant comme priorité | Vérifié | Aucune comparaison d'identifiant dans `f` ni `xi_effective` ; le tri ne sert qu'aux sommations et à l'affichage. |
-| 10 | Responsabilités sans chevauchement | Vérifié | §5. Suppression de la duplication : `allocate()` (MetabolismEngine et ResourceAllocator), calcul énergétique dans EnergySystem, décrément de direction dans MovementSystem. |
-| 11 | Signatures = appels du pseudo-code | Vérifié | Chaque appel de la section 4 correspond à une signature de la section 6 (nombre et types d'arguments). |
-| 12 | Compatibilité avec 01 et 05 | Vérifié, avec réserves (§10) | Voir §9 : exemples 01 §9.3 et 05 §6.8 reproduits. Un point de conflit existant entre 01 et 05 est signalé (§10, point 2). |
-| 13 | Aucune nouvelle contradiction | Vérifié, avec réserves | Les contradictions 01/05 et 01 (nomenclature des réserves) sont **pré-existantes** et signalées, non masquées. |
-
----
+| 1 | Champs de configuration cohérents | Vérifié | `grid`, `reactions`, `initial_stocks`, `renewal_rates` : mêmes noms dans 02 §1, §3.6, §4, §5.1, §8 et 03. |
+| 2 | Stocks initiaux distincts des courants | Vérifié | `initial_stocks` n'apparaît dans aucune signature de §6 ; le cycle lit `cells` (phases 1 à 3). |
+| 3 | Renouvellement UQS/cycle, une fois | Vérifié | `apply_renewal(cells, renewal_rates)` en phase 5 ; aucun facteur de durée dans les signatures, le pseudo-code ni les exemples. |
+| 4 | Demandes = réactions complètes | Vérifié | `ReactionRequest` porte `xi_max` et tous les réactifs (`ReactantDemand`). |
+| 5 | Un seul avancement effectif par réaction | Vérifié | `ReactionAllocation.xi_effective` est un champ unique. |
+| 6 | Consommations cohérentes | Vérifié | `C(r,s) = xi_effective(r) × a(r,s)`, calculé uniquement par `ResourceAllocator`. |
+| 7 | Allocation par `(cell_id, substance_id)` | Vérifié | `D`, `Q`, `f`, `N` indexés par `(c, s)` (§2.E, §9.3). |
+| 8 | Indépendance à l'ordre | Vérifié (exact) ; ordre de sommation fixé en flottant | §2.E et §9.4. Pas de promesse bit à bit (01 §9.3). |
+| 9 | Aucun identifiant comme priorité | Vérifié | Aucune comparaison d'identifiant dans `f` ni `xi_effective`. |
+| 10 | Responsabilités sans chevauchement | Vérifié | §5 ; `allocate()` et le calcul énergétique n'existent qu'à un seul endroit. |
+| 11 | Signatures = appels du pseudo-code | Vérifié | Chaque appel de §4 correspond à une signature de §6 (nombre et types d'arguments). |
+| 12 | Erreurs homogènes | Vérifié | Toute opération faillible retourne `OpResult` ; `try(r)` propage l'erreur sans valeur par défaut. |
+| 13 | Calcul pur / mutation limitée | Vérifié | Seules `commit_reactions`, `apply_renewal`, `move`, `apply_balance` et `run_cycle` mutent, et seulement `next`. |
+| 14 | Neutralisation traçable, sans perte | Vérifié | §2.C, §2.E, §9.5 ; `StockReading` ; `neutralized` jamais cumulé ni stocké. |
+| 15 | Restauration sans état silencieux | Vérifié | §2.J, 02 §8.1 et §8.2 ; aucune valeur par défaut ; aucune restauration forcée. |
+| 16 | Compatibilité avec 01 et 05 | Vérifié, avec réserves | §9.1 et §9.2 ; conflits pré-existants signalés (§10). |
 
 ## 9. Exemples numériques
 
@@ -449,19 +492,50 @@ Le tri canonique (`cell_id`, `organism_id`, `reaction_id`) fixe l'ordre des somm
 
 ---
 
+### 9.5 Neutralisation : traçabilité sans perte (symbolique, seuil τ non fixé)
+
+Stock réel `s` dans une cellule. Le seuil `τ` est un paramètre de politique non fixé ici (§10, point 1) ; l'exemple reste symbolique.
+
+- Cas `s ≤ τ` (convention d'égalité à fixer) : `read_stock(s) = {stock_real: s, exploitable: 0, neutralized: s}`.
+- Cas `s > τ` : `read_stock(s) = {stock_real: s, exploitable: s, neutralized: 0}`.
+
+Cas `s ≤ τ`, pendant N cycles sans renouvellement :
+- cycle 1 : `neutralized = s` ; aucune demande ne porte sur `s` ; aucune consommation ; `commit_reactions` ne modifie pas `s` ;
+- cycle k : même résultat ; le stock comptable reste `s` ;
+- après N cycles : stock `s`, perte cumulée `0`, neutralisation constatée N fois mais comptée une seule fois dans le stock (01 T-14).
+
+### 9.6 Demande réactionnelle à plusieurs réactifs
+
+Reprendre §9.2 : `R1` demande `A = 4` et `B = 8` ; `R2` demande `B = 3` et `C = 9`. `R1` a `xi_max = 4` et deux réactifs ; `xi_effective(R1) = 24/11` est **unique** et s'applique aux deux réactifs : `C(R1, A) = 24/11`, `C(R1, B) = 48/11`. La demande de `A` (4) n'est pas consommée en totalité : le reliquat reste dans le stock (05 §6.8).
+
+### 9.7 Erreur d'allocation (sans écriture)
+
+Une demande `R3` a un coefficient `a = 0` pour `B` (valeur hors contrat, 05 §6.2 : coefficients strictement positifs). `resolve_concurrent` retourne `ERROR` `INVALID_REQUEST` avec `error_context = "R3"`. Aucune cellule n'est écrite, aucune allocation partielle n'est exposée.
+
+### 9.8 Restauration refusée (sans état créé)
+
+- JSON avec `substances` = `[{"id": 201, ...}]` et une clé `"999"` dans `initial_stocks` → `ERROR` `UNKNOWN_SUBSTANCE`, `error_context = "999"`.
+- Clé de cellule `"25"` avec N = 20 → `ERROR` `INVALID_CELL`.
+- Stock `-0.5` dans `cells[3].substances` → `ERROR` `INVALID_VALUE`.
+- Champ `renewal_rates` absent → `ERROR` `MISSING_FIELD` ; **aucun** dictionnaire vide n'est injecté.
+- `format_version = 2` → `ERROR` `FORMAT_UNKNOWN`.
+
+Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState` n'est retourné.
+
 ## 10. Points non résolus et décisions requises
 
-1. **Seuils de tolérance (bloquant pour l'implémentation de `exploitable_quantity` et des tests de seuil).** 01 §9.3 exige une politique par domaine sans fixer de valeur. Les seuils, ainsi que la convention pour une quantité égale au seuil, doivent être décidés avant implémentation. Ils conditionnent aussi le contrôle `C_total ≤ Q` et `stock ≥ 0` : un dépassement d'arrondi peut être signalé comme erreur si aucune tolérance n'est définie.
-2. **Convention `D = 0` : contradiction entre 01 et 05 (pré-existante).** 01 §9.3 (étape 4) pose `f_s = 0` si `D_s = 0` ; 05 §6.3 pose `f(s) = 1` par convention. Les deux conventions donnent **le même résultat** : aucune demande positive ne porte sur `s`, donc `ξ_alloué = 0` quelle que soit la valeur de `f`. Ce document ne tranche pas (il ne peut pas modifier 01 ni 05) ; il évite de dépendre de la valeur. Une harmonisation dans 01 ou 05 est recommandée.
-3. **Nomenclature des réserves (pré-existante dans 01).** 01 §6.2 et §6.5 utilisent « réserves_initiales » pour la réserve de début de cycle, nom identique au paramètre de création (01 §15.1). Ce document utilise `reserves_debut`. Une clarification dans 01 est recommandée.
-4. **Convention `cell_id` (nouvelle, à valider).** La formule `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` est proposée dans 02 §5.5. Elle est compatible avec 01 §9.1 et 05 §3 mais n'y figure pas explicitement.
-5. **Registre dans la sauvegarde (à décider).** Le JSON v1 (02 §8) ne contient pas le registre des substances. La restauration dépend donc d'un registre chargé séparément, et refuse tout identifiant inconnu (02 §8.2). Décider si le registre doit être sauvegardé.
-6. **Autorité des stocks initiaux et des taux sauvegardés (à décider).** 02 §7.2 place la configuration statique dans des ressources Godot ; 05 §9 demande que la sauvegarde contienne `initial_stocks` et `renewal_rates`. Ce document (02 §8.2) impose une égalité entre le JSON et la configuration chargée. Confirmer cette règle.
-7. **Géométrie et cellules dans la configuration (à décider).** `SimulationConfig.grid` est typé `Environment`, qui contient aussi `cells`. Il est conservé vide dans la configuration. Un type de géométrie distinct éviterait cette ambiguïté ; il n'a pas été ajouté pour limiter le périmètre.
-8. **Dérivation des directions RNG.** La fonction de dérivation de `draw_direction` reste à documenter à l'implémentation (01 §12).
-9. **Cohérence de la chaîne d'erreur.** Les erreurs sont signalées par `null`, `false` et `push_error`, faute de mécanisme d'exception en GDScript. Le mécanisme exact de remontée (signal ou retour) reste à choisir à l'implémentation.
+Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
----
+1. **Seuils de tolérance (bloquant pour `read_stock` et ses tests).** 01 §9.3 exige une politique par domaine sans valeur fixée. Il faut décider : la valeur de `τ`, la convention pour `s = τ`, et la tolérance d'arrondi acceptable dans `C_total ≤ Q` et `stock_final ≥ 0`. Sans tolérance, un dépassement d'arrondi est signalé comme erreur.
+2. **Convention `D = 0` : contradiction entre 01 et 05 (pré-existante).** 01 §9.3 pose `f = 0` ; 05 §6.3 pose `f = 1`. Le résultat est identique (`ξ_alloué = 0`). Harmonisation recommandée dans 01 ou 05, que ce document ne peut pas modifier.
+3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
+4. **Convention `cell_id` (nouvelle, à valider).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5). Compatible avec 01 §9.1 et 05 §3, mais non explicitement écrite dans ces documents.
+5. **Persistance autonome (proposition, à valider).** 02 §7.2 recommande une sauvegarde autonome. Elle supprime la dépendance au registre externe et la règle de « configuration divergente ». Décision utilisateur requise.
+6. **Restauration forcée supprimée en M1 (proposition, à valider).** 02 §8.1. Si un outil de diagnostic est souhaité, il devra être séparé et explicite.
+7. **Écart numérique d'opération (non tranché).** 01 §9.3 demande de tracer séparément les écarts numériques réels, distincts des neutralisations. Ce document les traite comme erreurs au-delà de la tolérance, sans les enregistrer en dessous. Décider s'il faut une trace de ces écarts, et où.
+8. **`SimulationConfig.grid` typé `Environment`**, qui contient aussi `cells`. Il est conservé vide dans la configuration. Un type de géométrie distinct serait préférable ; non introduit pour limiter le périmètre.
+9. **Dérivation des directions RNG.** Fonction de dérivation à documenter à l'implémentation (01 §12).
+10. **Mécanisme de propagation.** `OpResult` et `try(r)` sont une convention de spécification. Leur écriture exacte en GDScript (fonctions, helpers) reste à choisir à l'implémentation, et doit rester minimale.
 
 ## 11. Conformité M0 / M1
 

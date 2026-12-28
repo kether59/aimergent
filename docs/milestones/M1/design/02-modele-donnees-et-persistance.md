@@ -1,6 +1,6 @@
 # AIMERGENT — Mission M1 : Conception du modèle de données GDScript et de persistance
 
-**Statut** : CORRIGÉ — NON VALIDÉ (mission corrective #8 : harmonisation avec les conceptions 01 V2.5.2 et 05 V2.6.0). La validation finale appartient à l'utilisateur.
+**Statut** : CORRIGÉ — NON VALIDÉ (mission corrective #9 : stabilisation des contrats ; références 01 V2.5.2 et 05 V2.6.0). La validation finale appartient à l'utilisateur.
 **Date** : 2026-12-28 (conception initiale : 2026-12-24)
 **Auteur** : OpenCode
 
@@ -22,7 +22,9 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | **ReactantDemand** | Demande d'un réactif pour une réaction (§3.8). | `substance_id`, `coefficient`, `required_quantity` |
 | **ReactionRequest** | Demande réactionnelle complète d'une réaction d'un organisme (§3.8). | `organism_id`, `reaction_id`, `cell_id`, `xi_max`, `reactants: Array[ReactantDemand]` |
 | **ReactionAllocation** | Résultat d'allocation d'une réaction : un seul avancement effectif (§3.8). | `organism_id`, `reaction_id`, `cell_id`, `xi_effective` |
-| **AllocationResult** | Résultat global d'allocation d'un cycle (§3.8). | `allocations: Array[ReactionAllocation]`, `consumed_by_cell` |
+| **AllocationResult** | Résultat global d'allocation d'un cycle (§3.8). | `allocations: Array[ReactionAllocation]`, `consumed_by_cell`, `neutralized_by_cell` |
+| **OpResult** | Enveloppe de résultat d'une opération : succès, succès sans résultat, ou erreur catégorisée (§3.9). | `status`, `value`, `error_category`, `error_context` |
+| **StockReading** | Lecture pure d'un stock par la politique de tolérance (§3.9). | `stock_real`, `exploitable`, `neutralized` |
 
 > **Note** : GDScript 4.x n'a pas de types nullables (`String?`, `float?` n'existent pas). Les champs optionnels utilisent une valeur sentinelle documentée (`String = ""`, `float = 0.0`) ; la présence/absence réelle est tranchée par les règles de validation §5.1 et §6.1. Note : pour le champ `delta_g_reaction` du `MetabolicReaction`, la présence est quant à elle explicitée via le booléen `has_delta_g_reaction` (voir §3.2). Les énumérations sont décrites dans la section 4.
 
@@ -287,9 +289,41 @@ var allocations: Array[ReactionAllocation]
 
 # cell_id → substance_id → C_total(s) : consommation totale de la substance dans la cellule (UQS).
 var consumed_by_cell: Dictionary[int, Dictionary[int, float]]
+
+# cell_id → substance_id → quantité neutralisée lue pour ce cycle (UQS), uniquement pour les substances demandées.
+# Information de traçabilité : elle n'est jamais consommée, jamais cumulée entre cycles, jamais stockée dans l'état.
+var neutralized_by_cell: Dictionary[int, Dictionary[int, float]]
 ```
 
 Unités distinctes : avancements en UR (`xi_*`), quantités de substance en UQS (`required_quantity`, `consumed_by_cell`), coefficients en UQS/UR (`coefficient`).
+
+### 3.9 Résultats d'opération et lecture de stock
+
+Convention de retour commune à toutes les opérations susceptibles d'échouer (détaillée dans `03-interfaces-composants.md`, §1.1). GDScript 4.x n'offre pas de type `Result` générique : `OpResult` est une structure minimale.
+
+```gdscript
+class_name OpResult
+
+enum OpStatus { OK, OK_EMPTY, ERROR }   # OK : succès avec valeur ; OK_EMPTY : succès prévu sans résultat ; ERROR
+enum ErrorCategory { INVALID_VALUE, MISSING_FIELD, INVALID_TYPE, UNKNOWN_SUBSTANCE, INVALID_CELL, INVALID_REQUEST, NUMERIC_OVERFLOW, INVARIANT_VIOLATION, RNG_INVALID, FORMAT_UNKNOWN, FORMAT_INCOMPATIBLE, INVALID_CONFIG }
+
+var status: OpStatus
+# Résultat typé par l'opération ; lisible uniquement si status == OK. Seul usage de Variant, confiné à cette enveloppe.
+var value: Variant
+var error_category: ErrorCategory        # renseigné si status == ERROR
+var error_context: String                # identifiant, champ, cellule ou cycle concerné
+```
+
+```gdscript
+class_name StockReading
+
+# Lecture pure d'un stock comptable par la politique de tolérance centralisée (01 §9.3).
+var stock_real: float    # UQS : quantité comptable reçue (finie, ≥ 0)
+var exploitable: float   # UQS : quantité utilisée par le calcul d'avancement et par l'allocateur
+var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real} selon la politique (01 T-07, T-14)
+
+# Invariants : stock_real = exploitable + neutralized ; 0 ≤ exploitable ≤ stock_real ; neutralized ≥ 0.
+```
 
 ---
 
@@ -394,6 +428,7 @@ Règles d'identifiants et d'absence :
 - **Absence ≠ inconnu** : une clé **absente** d'un dictionnaire (`Cell.substances`, `initial_stocks`, `renewal_rates`) vaut 0 UQS ou « pas de renouvellement ». Un `substance_id` **présent mais inconnu du registre** est une erreur : rejet à la configuration (§6.1), refus à la restauration (§8.2).
 - **`substance_id`** : entier déclaré dans `SubstanceRegistry`.
 - **`cell_id`** : entier dans [0, N−1], avec N = grid_dims.x · grid_dims.y · grid_dims.z. Convention proposée, à valider : `cell_id = x + grid_dims.x · (y + grid_dims.y · z)`, où (x, y, z) est l'indice de cellule défini en 01 §9.1 (`cell_index`). `Environment.cells[cell_id]` désigne la cellule correspondante.
+- **Quantité neutralisée** : `StockReading.neutralized` est un état observable du stock à un instant donné. Il est recalculé à chaque cycle à partir du stock courant ; il n'est jamais additionné entre cycles et n'est jamais une consommation ni une perte de matière (01 §9.3, T-14). Le stock comptable reste la seule quantité persistée.
 - **Aucun état RNG** : aucune de ces structures ne contient de `rng_state` (stratégie Option 2, §12).
 
 ---
@@ -447,34 +482,60 @@ Règles d'identifiants et d'absence :
 | **Sauvegarde binaire dédié** | Faible (code personnalisé) | Bonne (format propriétaire) | Faible (non lisible sans outils) | Excellente (compact) | Faible (binaire) | Personnalisé (magic number + version) | Doit être reproduit manuellement | Possible mais complexe | Difficile (schéma changeant) | Aucun |
 | **Base SQLite / DB externe** | Faible à moyenne (bibliothèque tierce) | Nécessite plugin ou gestion manuelle | Faible (requêtes SQL) | Juste (surhead DB) | Élevé (overhead) | Via migrations SQL | RNG difficile à mapper | Reprise complexe (queries) | Possible mais **surdimensionné** M1 | Oui (bibliotheque SQLite) |
 
-**Conclusion** : Pour M1, la **sauvegarde JSON structurée** couplée à des ressources Godot `Resource` pour les configurations statiques offre le meilleur équilibre : lisibilité, pas de dépendance externe, versionnage natif via `save_format_version`, et reproductibilité assurée par la graine et les identifiants d'événements (stratégie RNG Option 2, sans état RNG persistant). Une base de données n'est justifiée que pour des scénarios d'exploitation grand public hors portée M1.
+**Conclusion** : Pour M1, la **sauvegarde JSON structurée** couplée à des ressources Godot `Resource` pour les scénarios offre le meilleur équilibre (révisé en §7.2 : la sauvegarde contient sa configuration) : lisibilité, pas de dépendance externe, versionnage natif via `save_format_version`, et reproductibilité assurée par la graine et les identifiants d'événements (stratégie RNG Option 2, sans état RNG persistant). Une base de données n'est justifiée que pour des scénarios d'exploitation grand public hors portée M1.
 
-### 7.2 Recommandation
+### 7.2 Persistance : comparaison et recommandation (proposition soumise à validation)
 
-- **Configurations statiques** (`SimulationConfig`, registre des `Substance`, `MetabolicReaction`) enregistrées en ressources Godot (`Resource`) avec `class_name` et numéro de version.
-- **État de simulation** sauvegardé sous forme de fichier JSON contenant :
-  - `absolute_cycle`
-  -Liste des organismes avec tous leurs champs (voir `SimulationState`) ;
-  - Description de l'environnement (grille, world bounds) ;
-  
-  - `save_format_version` (incrémenté à chaque changement structurel) ;
-  - `engine_version` (identifiant du moteur, ex. "AIMERGENT-M1").
-- **Restauration** : création d'un `SimulationState` à partir du JSON et rechargement des ressources statiques (registre, réactions, géométrie). Aucun état RNG n'est restauré (Option 2) : les tirages dérivent de la graine et des identifiants d'événements. Les règles de cohérence du §8.2 s'appliquent (substance inconnue, cellule invalide, configuration divergente : refus). Si le format est inconnu ou incompatible, le moteur refuse la restauration et invite l'utilisateur à mettre à jour la configuration (pas de conversion automatique non prévue).
+**Question tranchée** : une sauvegarde doit-elle permettre de restaurer la simulation sans retrouver les ressources externes d'origine ?
 
----
+| Critère | Option 1 — Sauvegarde autonome | Option 2 — Sauvegarde référentielle |
+|---|---|---|
+| Contenu | État dynamique + snapshot de la configuration : registre, réactions, géométrie, `dt`, paramètres, `seed`, `initial_stocks`, `renewal_rates` | État dynamique + identifiant et empreinte de la configuration |
+| Ressources externes requises pour restaurer | Aucune | La configuration exacte, retrouvée puis vérifiée par empreinte |
+| Intégrité | Revalidation de chaque valeur et de chaque référence (§8.2) | Empreinte + revalidation |
+| Dérive de configuration | Impossible : la sauvegarde porte sa propre configuration | Détectée seulement si l'empreinte est vérifiée et si la configuration d'origine existe encore |
+| Taille | Quelques Ko en M1 (peu de substances, réactions, cellules) | Minime |
+| Portabilité | Totale (un seul fichier) | Dépend d'un dépôt de configurations |
+| Infrastructure | Aucune | Gestion de configurations versionnées, non nécessaire en M1 |
 
-## 8. Format de sauvegarde proposé (JSON)
+**Recommandation : Option 1.** Elle supprime toute dépendance externe, supprime la classe d'erreur « configuration divergente », et rend la restauration vérifiable sans infrastructure supplémentaire. Son coût (duplication de quelques Ko) est négligeable en M1. Les `Resource` Godot restent l'outil d'édition des scénarios, pas la source de vérité d'une restauration.
 
-Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet ordre (ordre de stockage déterministe) :
+**Statut** : proposition architecturale, **non ACCEPTED**. Elle remplace le principe précédent (configuration en ressources, état en JSON) pour la restauration seulement ; l'édition des scénarios en `Resource` reste possible.
+
+## 8. Format de sauvegarde proposé (JSON v1)
+
+Statut : proposition soumise à validation (§7.2). Une sauvegarde est **autonome** : elle contient la configuration utilisée. Aucun état RNG n'y figure.
 
 ```json
 {
   "format_version": 1,
   "engine_version": "AIMERGENT-M1",
   "absolute_cycle": 42,
-  "seed": 12345,
-  "initial_stocks": {"<cell_id>": {"<substance_id>": <quantité UQS>}},
-  "renewal_rates": {"<cell_id>": {"<substance_id>": <taux UQS/cycle>}},
+  "config": {
+    "seed": 12345,
+    "dt": 0.03333333333333333,
+    "movement_speed": 1.0,
+    "movement_cost": 1.0,
+    "direction_persistence_cycles": 30,
+    "maintenance_cost_per_second": 0.1,
+    "reserves_initiales": 250.0,
+    "reserves_max": 500.0,
+    "grid": {
+      "world_min": {"x": -100.0, "y": 0.0, "z": -100.0},
+      "world_max": {"x": 100.0, "y": 50.0, "z": 100.0},
+      "grid_origin": {"x": -100.0, "y": 0.0, "z": -100.0},
+      "cell_size": 10.0,
+      "grid_dims": {"x": 20, "y": 10, "z": 20}
+    },
+    "substances": [{"id": 201, "name": "glucose", "formula": "", "unit": "UQS"}],
+    "reactions": [
+      {"reaction_id": 101, "reactants": [[201, 1.0]], "products": [[301, 2.0]],
+       "energie_attribuee_par_UR": 1.0, "fraction_recuperee": 0.5, "limite_debit": 10.0,
+       "has_delta_g_reaction": false, "conditions": []}
+    ],
+    "initial_stocks": {"0": {"201": 15.0}},
+    "renewal_rates": {"0": {"201": 0.5}}
+  },
   "organisms": [
     {
       "id": 1,
@@ -485,52 +546,60 @@ Un fichier de sauvegarde est un objet JSON avec les champs suivants, dans cet or
       "direction_cycles_remaining": 5,
       "reserves": 342.1,
       "reserves_max": 500.0,
-      "reactions": [101, 102]
+      "reactions": [101]
     }
-    // (autres organismes suivant le même schéma)
   ],
   "environment": {
-    "world_min": {"x": -100.0, "y": 0.0, "z": -100.0},
-    "world_max": {"x": 100.0, "y": 50.0, "z": 100.0},
-    "grid_origin": {"x": -100.0, "y": 0.0, "z": -100.0},
-    "cell_size": 10.0,
-    "grid_dims": {"x": 20, "y": 10, "z": 20},
     "cells": [
-      {
-        "substances": {"201": 15.0, "202": 0.0}
-      }
-      // (autres cellules suivant le même schéma)
+      {"substances": {"201": 15.0}}
     ]
-    /* état RNG non persistant (stratégie Option 2) : reproductibilité par graine + identifiants d'événements */
   }
 }
 ```
 
-**Notes de sémantique (charges de sauvegarde)** :
-- Une entrée absente d'un dictionnaire de substances (`Cell.substances`, `initial_stocks`, `renewal_rates`) est équivalente à une quantité nulle / à l'absence de renouvellement ;
-- une **clé absente** d'un dictionnaire vaut 0 UQS / pas de renouvellement ; un `substance_id` **présent mais inconnu du registre** entraîne le refus de restauration (§8.2) ;
-- `cells` est une liste : l'indice d'une cellule dans `cells` est son `cell_id` (§5.5). Les clés JSON, toujours des chaînes, sont converties en entiers ; une clé non entière est refusée ;
-- une quantité négative ou non finie, ou un taux de renouvellement négatif ou non fini, est rejetée à la restauration ;
-- le stock de sortie d'une cellule (`cells[i].substances`) est l'état courant ; `initial_stocks` est la source de l'état initial.
+**Sémantique :**
+- `cell_id` d'une cellule = son indice dans `environment.cells` (§5.5). Le nombre de cellules doit être N = `grid_dims.x · grid_dims.y · grid_dims.z`.
+- Une **clé absente** d'un dictionnaire de substances vaut 0 UQS (stock) ou « pas de renouvellement ». Une clé **présente** doit référencer un `substance_id` déclaré dans `config.substances`.
+- Les clés JSON sont des chaînes : elles sont converties en entiers ; une clé non entière est refusée.
+- `config.substances` est le registre de la sauvegarde ; `config.reactions` est la configuration métabolique, validée à la restauration.
+- `environment.cells[i].substances` est l'état courant (stock comptable). `config.initial_stocks` est l'état initial du scénario et n'est jamais utilisé pour un cycle.
 
-### 8.1 Comportement attendu face à des formats inconnus/incomplets/incompatibles
+### 8.1 Catégories de refus
 
-- **Format inconnu** (`format_version` absent ou non reconnu) : le moteur refuse la sauvegarde et affiche un message « Format de sauvegarde inconnu ; veuillez utiliser une sauvegarde compatible ou démarrer une nouvelle simulation ».
-- **Format incomplet** (champs manquants obligatoires) : restauration avortée ; moteur propose de compléter les champs manquants avec valeurs par défaut ou de démarrer à zéro.
-- **Format incompatible** (version du moteur supérieure ou inférieure détectée, ou `engine_version` différent) : restauration bloquée ; affichage d'un avertissement indiquant la version du moteur ayant créé la sauvegarde et celle actuelle, avec option « Forcer la restauration » (qui peut mener à des résultats indéfinis, à utiliser uniquement à des fins de débogage).
-- **Sauvegarde future** : à chaque modification structurelle des objets (ajout/suppression de champs), `format_version` est incrémenté. Le moteur peut choisir d'appliquer des migrations simples (ex. conversion de anciens formats vers le nouveau) ou simplement exiger un nouveau départ.
+Toute restauration ou sauvegarde non conforme est **refusée** : `OpResult` en `ERROR`, catégorie et contexte renseignés, aucun état exposé, fichier source non modifié.
 
----
+| Cas | Catégorie | Comportement |
+|---|---|---|
+| `format_version` absent ou différent de 1 | `FORMAT_UNKNOWN` | Refus |
+| `engine_version` différent de `AIMERGENT-M1` | `FORMAT_INCOMPATIBLE` | Refus |
+| Champ obligatoire absent | `MISSING_FIELD` | Refus. **Aucune valeur par défaut n'est injectée.** |
+| Type incorrect (ex. texte à la place d'un nombre) | `INVALID_TYPE` | Refus |
+| Quantité ou taux négatif, NaN, ±∞ | `INVALID_VALUE` | Refus, aucune correction |
+| Position non finie ou hors volume | `INVALID_VALUE` | Refus |
+| `substance_id` présent mais inconnu du registre sauvegardé | `UNKNOWN_SUBSTANCE` | Refus, identifiant signalé |
+| `cell_id` hors de [0, N−1], ou nombre de cellules ≠ N | `INVALID_CELL` | Refus |
+| Réaction invalide (règles de 01 §5.1, T-17) | `INVALID_CONFIG` | Refus |
+| Stock final négatif ou non fini, bilan incohérent | `INVARIANT_VIOLATION` | Refus |
 
-### 8.2 Règles de restauration (cohérence configuration / sauvegarde)
+**Restauration forcée : supprimée pour M1.** Aucune option ne contourne finitude, non-négativité, validité des identifiants, cohérence structurelle ou validation des réactions. Un futur outil de diagnostic devrait être distinct, explicite, journalisé, et ne jamais modifier la sauvegarde d'origine. Il ne garantirait en aucun cas un fonctionnement correct.
 
-1. Chaque `substance_id` présent dans `cells[i].substances`, `initial_stocks` ou `renewal_rates` doit être résolu par le registre chargé. Sinon : **refus de restauration**, erreur `unknown_substance` (identifiant signalé). Aucune substitution, aucun abandon silencieux.
-2. Chaque `cell_id` (indice dans `cells`, clés de `initial_stocks` et de `renewal_rates`) doit être dans [0, N−1] ; sinon refus (`invalid_cell`).
-3. Toutes les valeurs restaurées (quantités, taux, positions, réserves) sont **revalidées** selon le §5 : finitude et non-négativité. Une valeur invalide entraîne le refus, jamais une correction.
-4. `seed`, `initial_stocks` et `renewal_rates` du JSON doivent être identiques à ceux de la configuration chargée ; sinon refus (`config_mismatch`). La configuration ne peut pas remplacer silencieusement une sauvegarde.
-5. La sérialisation doit conserver la précision nécessaire à la restauration des flottants (05 §9). Cette propriété doit être vérifiée par test, non supposée.
+**Sauvegarde future** (`format_version` > 1) : refus `FORMAT_UNKNOWN`. Aucune migration automatique n'est prévue en M1.
 
-Point ouvert (voir `03-interfaces-composants.md`, §10) : le registre des substances n'est pas inclus dans le JSON v1 ; la restauration dépend donc d'un registre chargé séparément.
+### 8.2 Règles de restauration (ordre de contrôle)
+
+1. En-tête : `format_version == 1` et `engine_version == "AIMERGENT-M1"`.
+2. Présence et types de tous les champs obligatoires. Aucune valeur par défaut n'est ajoutée.
+3. Registre : identifiants uniques.
+4. Réactions : validation complète (01 §5.1, T-17) ; chaque référence `substance_id` est dans `config.substances`.
+5. Géométrie : validée selon 01 §9.1 ; `environment.cells` a exactement N entrées.
+6. Dictionnaires `initial_stocks`, `renewal_rates`, `cells[i].substances` : `cell_id` dans [0, N−1] ; `substance_id` dans le registre ; valeurs finies et ≥ 0.
+7. Organismes : positions finies et dans le volume ; réserves dans [0, reserves_max] ; direction unitaire.
+8. Invariants d'état : chaque stock fini et ≥ 0 (`verify_invariants`).
+9. Si toutes les étapes réussissent, l'état est construit. Sinon : refus.
+
+**Sauvegarde (`to_json`)** : les contrôles 3 à 8 sont appliqués à l'état avant écriture. Un état invalide n'est jamais sérialisé.
+
+**Précision des flottants** : le sérialiseur doit conserver la précision nécessaire à la restauration (05 §9). Cette propriété doit être vérifiée par test, non supposée.
 
 ## 9. Décisions résolues (suite)
 
