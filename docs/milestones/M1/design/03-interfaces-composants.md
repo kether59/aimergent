@@ -2,8 +2,8 @@
 
 **Date** : 2026-12-28 (conception initiale : 2026-12-24)
 **Auteur** : OpenCode
-**Statut** : CORRIGÉ — NON VALIDÉ (mission corrective #9). La validation finale appartient à l'utilisateur.
-**Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5).
+**Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées. La validation finale appartient à l'utilisateur.
+**Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5, §8).
 
 ---
 
@@ -32,8 +32,9 @@ Règles :
 2. Les fonctions de **calcul** sont pures : elles lisent leurs arguments et ne modifient rien.
 3. Les fonctions de **mutation** (`commit_reactions`, `apply_renewal`, `move`, `apply_balance`) ne modifient que l'état `next` construit par `run_cycle`. Les mutations ne sont jamais réalisées sur `initial`.
 4. Propagation : un appelant qui reçoit `ERROR` le retourne tel quel (`if r.status == ERROR: return r`). Notation de cette spécification : `try(r)` désigne ce motif ; il est à expliciter en GDScript.
-5. `run_cycle` : si une phase échoue, `next` est abandonné. `initial` reste intact. Aucun état partiellement modifié n'est exposé.
+5. `run_cycle` : si une phase échoue, `next` est abandonné. `initial` reste intact. Aucun état partiellement modifié n'est exposé. **Décision humaine B** : l'erreur est propagée au `SimulationEngine` avec sa catégorie et son contexte ; **aucune poursuite en mode dégradé** n'est autorisée.
 6. Les requêtes (`get_substance`, `is_declared`) ne sont pas des opérations : elles retournent directement une valeur, `null` ou `bool`, que l'appelant doit contrôler.
+7. **Décision humaine D** : `cell_id = x + grid_dims.x · (y + grid_dims.y · z)`. Cette convention est la seule utilisée (02 §5.5).
 
 ### 1.2 Unités et grandeurs (sujet C ; conforme à 01 et 05)
 
@@ -59,7 +60,7 @@ Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Enregistrer les substances, garantir l'unicité des identifiants, fournir les définitions. |
-| **Données reçues** | `substance_id: int`, `name: String`, `formula: String = ""`, `unit: String = "UQS"`. |
+| **Données reçues** | `Substance` : `id: int` (désigné `substance_id` dans les dictionnaires et les demandes), `name: String`, `formula: String`, `unit: String` (valeur `"UQS"`). Le registre est initialisé depuis `SimulationConfig.substances` (02 §3.6). |
 | **Données retournées** | `OpResult` pour `register` ; requêtes `get_substance` (`Substance` ou `null`) et `is_declared` (`bool`). |
 | **Dépendances autorisées** | Aucune autre structure. |
 | **Dépendances interdites** | Stocker les quantités environnementales. |
@@ -143,7 +144,7 @@ Propriétés garanties :
 **Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, et `required_quantity(r,s) = xi_max(r) × a(r,s)`.
 
 1. **Agrégation** par couple `(c, s)` : `D(c,s) = Σ required_quantity(r,s)` sur les demandes de `c` qui consomment `s`. `Q(c,s) = read_stock(stock_courant(c,s)).exploitable` ; `N(c,s) = read_stock(...).neutralized`.
-2. **Facteur commun** (05 §6.3) : `f(c,s) = 1` si `D(c,s) ≤ Q(c,s)` ; `f(c,s) = Q(c,s) / D(c,s)` sinon. Si `D(c,s) = 0`, aucune demande positive ne porte sur `s` et `f` n'intervient dans aucun calcul (§10, point 2).
+2. **Facteur commun** (01 §9.3, étape 4 ; 05 §6.3) : `f(c,s) = 0` si `D(c,s) = 0` ; `f(c,s) = 1` si `0 < D(c,s) ≤ Q(c,s)` ; `f(c,s) = Q(c,s) / D(c,s)` si `D(c,s) > Q(c,s)`. Si `D(c,s) = 0`, aucune demande positive ne porte sur `s` : `ξ_alloué = 0` et aucune division n'est effectuée (§10, point 2).
 3. **Avancement alloué** : `ξ_alloué(r,s) = xi_max(r) × f(c,s)`.
 4. **Avancement effectif unique** (05 §6.4) : `xi_effective(r) = min_s ξ_alloué(r,s)`.
 5. **Consommation** : `C(r,s) = xi_effective(r) × a(r,s)` ; `C_total(c,s) = Σ C(r,s)`.
@@ -202,7 +203,7 @@ En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`
 | **Dépendances interdites** | Contenir des formules métier : elles sont déléguées aux composants. |
 | **Opérations** | `run_cycle` (§6). |
 | **Effets de bord** | Construit `next` par copie profonde de `initial` ; retourne `next` seulement si toutes les phases réussissent. |
-| **Erreurs possibles** | Toute erreur d'un composant, propagée sans modification ; `RNG_INVALID` (direction brute invalide) ; `INVARIANT_VIOLATION`. |
+| **Erreurs possibles** | Toute erreur d'un composant, propagée sans modification ; `RNG_INVALID` (direction brute invalide) ; `INVARIANT_VIOLATION`. Décision B : aucun `next` publié en cas d'erreur ; `initial` reste intact. |
 | **Invariants garantis** | Lectures sur `initial` (phases 1 à 3) ; écritures sur `next` (phases 4 à 13) ; `absolute_cycle` augmenté de exactement 1 ; organismes traités par `id` croissant. |
 
 ### I. RandomService
@@ -333,7 +334,7 @@ func run_cycle(initial: SimulationState) -> OpResult:
 - Les produits sont écrits en phase 4 mais ne sont lus par aucune phase du cycle (01 §9.4, T-10).
 - Le renouvellement est appliqué après les réactions (05 §7.3, §8.3) et ne dépend d'aucune allocation.
 - `cycles_lived` et la décrémentation de la direction ne concernent que les organismes vivants au début du cycle (01 §11.1, T-13).
-- Une erreur à n'importe quelle phase retourne `ERROR` : `next` est abandonné, `initial` est intact.
+- Une erreur à n'importe quelle phase retourne `ERROR` : `next` est abandonné, `initial` est intact. Décision humaine B : le cycle complet est invalidé, sans poursuite dégradée.
 
 ## 5. Tableau des responsabilités
 
@@ -415,10 +416,12 @@ static func from_json(json: String) -> OpResult                                 
 4. **Renouvellement** → `renewal_rates[cell_id][substance_id]` en UQS/cycle, appliqué une fois par cycle, sans multiplication par `cycle_duration` (05 §7.3) ; appliqué après les réactions.
 5. **Allocation** → simultanée, par couple `(cell_id, substance_id)`, facteur commun par couple, un seul `xi_effective` par réaction (05 §6). Aucune allocation séquentielle, aucune priorité par identifiant.
 6. **Responsabilités** → `MetabolismEngine` évalue, construit les demandes, interprète ; `ResourceAllocator` résout et consomme ; `EnvironmentGrid` seul écrit ; `SimulationEngine` orchestre. Aucune méthode `allocate()` n'existe.
-7. **Version du format de sauvegarde** → 1.
-8. **Erreurs** → convention `OpResult` homogène (§1.1) : succès, succès vide, erreur catégorisée ; aucune valeur par défaut masquant un échec. *Proposition soumise à validation.*
+7. **Version du format de sauvegarde** (`save_format_version`) → 1.
+8. **Erreurs** (décision humaine B) → convention `OpResult` homogène (§1.1) ; cycle complet invalidé en cas d'erreur ; aucune poursuite dégradée ; aucune valeur par défaut masquant un échec.
 9. **Neutralisation** → traçabilité par `StockReading` et `neutralized_by_cell` ; calcul pur ; aucun cumul entre cycles (01 §9.3). *Conforme à 01 ; aucun seuil ajouté.*
-10. **Persistance** → sauvegarde autonome, recommandée (02 §7.2). *Proposition soumise à validation, non ACCEPTED.*
+10. **Persistance** (décision humaine A) → sauvegarde JSON autonome (02 §7.2, §8).
+11. **Restauration forcée** (décision humaine C) → supprimée en M1 (02 §8.1).
+12. **Indexation des cellules** (décision humaine D) → `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5).
 
 ---
 
@@ -437,13 +440,15 @@ Vérifications faites par relecture croisée des signatures (§6), du pseudo-cod
 | 7 | Allocation par `(cell_id, substance_id)` | Vérifié | `D`, `Q`, `f`, `N` indexés par `(c, s)` (§2.E, §9.3). |
 | 8 | Indépendance à l'ordre | Vérifié (exact) ; ordre de sommation fixé en flottant | §2.E et §9.4. Pas de promesse bit à bit (01 §9.3). |
 | 9 | Aucun identifiant comme priorité | Vérifié | Aucune comparaison d'identifiant dans `f` ni `xi_effective`. |
-| 10 | Responsabilités sans chevauchement | Vérifié | §5 ; `allocate()` et le calcul énergétique n'existent qu'à un seul endroit. |
+| 10 | Responsabilités sans chevauchement | Vérifié | §5 ; `resolve_concurrent()` et le calcul énergétique n'existent qu'à un seul endroit ; `allocate()` n'existe plus. |
 | 11 | Signatures = appels du pseudo-code | Vérifié | Chaque appel de §4 correspond à une signature de §6 (nombre et types d'arguments). |
 | 12 | Erreurs homogènes | Vérifié | Toute opération faillible retourne `OpResult` ; `try(r)` propage l'erreur sans valeur par défaut. |
 | 13 | Calcul pur / mutation limitée | Vérifié | Seules `commit_reactions`, `apply_renewal`, `move`, `apply_balance` et `run_cycle` mutent, et seulement `next`. |
 | 14 | Neutralisation traçable, sans perte | Vérifié | §2.C, §2.E, §9.5 ; `StockReading` ; `neutralized` jamais cumulé ni stocké. |
 | 15 | Restauration sans état silencieux | Vérifié | §2.J, 02 §8.1 et §8.2 ; aucune valeur par défaut ; aucune restauration forcée. |
 | 16 | Compatibilité avec 01 et 05 | Vérifié, avec réserves | §9.1 et §9.2 ; conflits pré-existants signalés (§10). |
+| 17 | Indexation des cellules unique | Vérifié | Formule identique dans 02 §5.5, 03 §1.1 (règle 7), 05 §3 ; décision D. |
+| 18 | Aucun mode dégradé après erreur | Vérifié | §1.1 règle 5, §4 ; décision B. |
 
 ## 9. Exemples numériques
 
@@ -514,11 +519,11 @@ Une demande `R3` a un coefficient `a = 0` pour `B` (valeur hors contrat, 05 §6.
 
 ### 9.8 Restauration refusée (sans état créé)
 
-- JSON avec `substances` = `[{"id": 201, ...}]` et une clé `"999"` dans `initial_stocks` → `ERROR` `UNKNOWN_SUBSTANCE`, `error_context = "999"`.
+- JSON avec `substances` = `[{"id": 201, ...}]` et une valeur `config.initial_stocks["0"]["999"]` → `ERROR` `UNKNOWN_SUBSTANCE`, `error_context = "999"`.
 - Clé de cellule `"25"` avec N = 20 → `ERROR` `INVALID_CELL`.
 - Stock `-0.5` dans `cells[3].substances` → `ERROR` `INVALID_VALUE`.
 - Champ `renewal_rates` absent → `ERROR` `MISSING_FIELD` ; **aucun** dictionnaire vide n'est injecté.
-- `format_version = 2` → `ERROR` `FORMAT_UNKNOWN`.
+- `save_format_version = 2` → `ERROR` `FORMAT_UNKNOWN`.
 
 Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState` n'est retourné.
 
@@ -527,15 +532,16 @@ Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState`
 Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
 1. **Seuils de tolérance (bloquant pour `read_stock` et ses tests).** 01 §9.3 exige une politique par domaine sans valeur fixée. Il faut décider : la valeur de `τ`, la convention pour `s = τ`, et la tolérance d'arrondi acceptable dans `C_total ≤ Q` et `stock_final ≥ 0`. Sans tolérance, un dépassement d'arrondi est signalé comme erreur.
-2. **Convention `D = 0` : contradiction entre 01 et 05 (pré-existante).** 01 §9.3 pose `f = 0` ; 05 §6.3 pose `f = 1`. Le résultat est identique (`ξ_alloué = 0`). Harmonisation recommandée dans 01 ou 05, que ce document ne peut pas modifier.
+2. **Convention `D = 0` — résolue.** Alignée sur 01 §9.3 (`f = 0`) ; 05 §6.3 est harmonisé. Sans effet sur les résultats (`ξ_alloué = 0`).
 3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
-4. **Convention `cell_id` (nouvelle, à valider).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5). Compatible avec 01 §9.1 et 05 §3, mais non explicitement écrite dans ces documents.
-5. **Persistance autonome (proposition, à valider).** 02 §7.2 recommande une sauvegarde autonome. Elle supprime la dépendance au registre externe et la règle de « configuration divergente ». Décision utilisateur requise.
-6. **Restauration forcée supprimée en M1 (proposition, à valider).** 02 §8.1. Si un outil de diagnostic est souhaité, il devra être séparé et explicite.
+4. **Convention `cell_id` — résolue (décision humaine D).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5), appliquée à l'indice `(x, y, z)` de 01 §9.1 et à 05 §3.
+5. **Persistance autonome — résolue (décision humaine A).** Sauvegarde JSON autonome (02 §7.2, §8).
+6. **Restauration forcée — supprimée en M1 (décision humaine C).** 02 §8.1. Un futur outil de diagnostic sera conçu séparément.
 7. **Écart numérique d'opération (non tranché).** 01 §9.3 demande de tracer séparément les écarts numériques réels, distincts des neutralisations. Ce document les traite comme erreurs au-delà de la tolérance, sans les enregistrer en dessous. Décider s'il faut une trace de ces écarts, et où.
 8. **`SimulationConfig.grid` typé `Environment`**, qui contient aussi `cells`. Il est conservé vide dans la configuration. Un type de géométrie distinct serait préférable ; non introduit pour limiter le périmètre.
 9. **Dérivation des directions RNG.** Fonction de dérivation à documenter à l'implémentation (01 §12).
 10. **Mécanisme de propagation.** `OpResult` et `try(r)` sont une convention de spécification. Leur écriture exacte en GDScript (fonctions, helpers) reste à choisir à l'implémentation, et doit rester minimale.
+11. **Catégorie d'erreur d'une référence de réaction inconnue.** 02 §8.1 utilise `INVALID_CONFIG`, catégorie existante. Aucune catégorie dédiée n'a été ajoutée à `ErrorCategory` ; à confirmer.
 
 ## 11. Conformité M0 / M1
 
@@ -549,4 +555,4 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 - Erreurs signalées, jamais corrigées silencieusement (aucun clamp de stock) ✅
 - Une seule implémentation de la quantité exploitable, une seule écriture des stocks ✅
 
-**Statut** : document corrigé, **non validé**. Il est prêt pour revue humaine, avec les points de la section 10 à trancher.
+**Statut** : harmonisé à la revue finale M1, **non validé** par l'utilisateur. Points ouverts : section 10 (tolérances, seuils, catégorie d'erreur, dérivation RNG, etc.).

@@ -1,159 +1,123 @@
-# AIMERGENT — CONCEPTION M1 EN COURS
+# AIMERGENT — CONCEPTION ET SUIVI M1
 
-**Status** : EN COURS D'ÉCRITURE  
-**Date** : 2026-12-24  
-**Étape** : Pré-conception et finalisation des décisions de conception M1  
+**Date** : 2026-12-28
+**Étape** : revue finale de cohérence documentaire (clôture documentaire M1). La conception est harmonisée ; la validation finale appartient à l'utilisateur.
+**Implémentation** : **non commencée**. Aucun code de production n'existe (pas de dossier `src/`). Seuls des suites de test, des stubs et des fixtures existent dans `tests/`. M1 reste un chantier d'implémentation.
 
-## 1. Sujets de conception M1 (liste non exhaustive)
+---
 
-Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
+## 1. Décisions humaines validées (définitives pour M1)
 
-1. **Structure des données d'un organisme** — Classe/structures GDScript avec champs fixes : position, réserves, état vie, ID, paramètres biologiques.  
-   - Lien vers la conception détaillée : `docs/milestones/M1/design/01-organisme-unicellulaire.md`.  
-   - **Statut** : Conception finalisée (version V2.5.2 post-validation), décision arbitrée (voir §12), implémentation en cours.  
+| Décision | Contenu | Où c'est appliqué |
+|----------|---------|-------------------|
+| **A — Persistance autonome** | Option 1 : sauvegarde JSON autonome contenant l'état dynamique et la configuration complète (registre `substances`, `reactions`, géométrie, paramètres, `seed`, `initial_stocks`, `renewal_rates`). Aucune dépendance à des ressources externes pour restaurer. Les Resource Godot ne servent qu'à éditer les scénarios. | 02 §7.2, §8 ; 03 §2.J |
+| **B — Gestion des erreurs** | Toute erreur d'une phase du cycle invalide le cycle complet. Aucun état partiel publié, état précédent intact, aucune poursuite en mode dégradé, erreur propagée au `SimulationEngine` avec catégorie et contexte. | 02 §6.3 ; 03 §1.1, §4 |
+| **C — Restauration forcée supprimée** | Toute sauvegarde invalide, incomplète ou incompatible est refusée. Aucun champ obligatoire n'est complété par une valeur par défaut. Un futur outil de diagnostic sera conçu séparément. | 02 §8.1, §8.2 ; 03 §2.J |
+| **D — Indexation des cellules** | `cell_id = x + grid_dims.x * (y + grid_dims.y * z)`, identique partout. Aucune autre convention. | 02 §5.5, §12 ; 03 §1.1 (règle 7) ; 05 §3 |
 
-2. **Structure des sources nutritives** — Position, quantité_disponible, taux_rapprovisionnement (0 ou >0), zone_influence rayon. Format sauvegarde inclus.  
-   - **Statut** : Non commencé.  
+Décisions de conception antérieures, confirmées :
 
-3. **Modèle énergétique** — Équation ΔRéserves = gained - consumed, coefficients (η_métabolique, coût_deplacement, maintien_base), seuil_mortalité. Bilan matière séparé en 3 termes.  
-   - **Statut** : Non commencé.  
+| Décision | Contenu |
+|----------|---------|
+| RNG : Option 2 | Génération déterministe par événement (`seed + organism_id + cycle + event_type + context_index`), sans état RNG persistant (01 §12.1). |
+| Grille 3D régulière | Confirmée ; `grid_origin = world_min` (01 §9.1). |
+| Version de sauvegarde | `save_format_version = 1` au lancement de M1 (02 §3.7, §8). |
+| Conception 01 | **V2.5.2, validée**. Lecture seule dans cette mission. |
+| Conception 05 | **V2.6.0, validée** : règles d'allocation, de renouvellement et de sources. Les règles scientifiques et mathématiques n'ont pas été modifiées. |
 
-4. **Modèle simplifié de matière** — M_absorbée (consommé localement), M_assimilée (via η), M_perdue (déperdition). Trois termes suffisants M1.  
-   - **Statut** : Non commencé.  
+---
 
-5. **Cycle fixe de simulation à 30 Hz** — Accumulateur sim_time += 1/30 par itération. Rendu variable FPS. Aucun calcul dépendant FPS.  
-   - **Statut** : Non commencé.  
+## 2. Statut des documents de conception
 
-6. **Règles de mouvement** — Mouvement actif uniquement : direction (déterministe RNG), vitesse_base, position += vitesse × Δt. Contraintes monde boundaries. Pas courant, pas gradient M1.  
-   - **Statut** : Non commencé.  
+| Document | Version | Statut |
+|----------|---------|--------|
+| `design/01-organisme-unicellulaire.md` | V2.5.2 | Validé. Non modifié. |
+| `design/02-modele-donnees-et-persistance.md` | Harmonisé (revue finale) | Prêt pour validation humaine finale. |
+| `design/03-interfaces-composants.md` | Harmonisé (revue finale) | Prêt pour validation humaine finale ; points de la section 10 ouverts. |
+| `design/04-strategie-tests-tdd.md` | Harmonisé (revue finale) | Prêt pour validation humaine finale. Tests « à écrire » non implémentés. |
+| `design/05-sources-substances-environnement.md` | V2.6.0 | Validé par l'utilisateur. Références et statuts harmonisés. |
 
-7. **Mortalité et asphyxie** — Sujet de conception pour un contexte biologique spécifique (ex. : mode asphyxie lié à un manque d'oxygène avec seuil de mortalité). Ce n'est pas une règle universelle de mortalité dans le moteur générique ; il relève d'une implémentation biologique terre, conformément au principe scientifique du document 01 : moteur générique, validation scientifique terrestre.  
-   - **Statut** : Non commencé.  
+---
 
-8. **Déterminisme et sauvegarde** — Format JSON structuré avec `save_format_version` (version initiale : 1). Reproductibilité assurée par la graine et les identifiants d'événements RNG (stratégie Option 2 : pas d'état RNG persistant, les tirages se recalculent à partir de la graine sauvegardée). Champs obligatoires : `absolute_cycle`, liste des organismes (tous leurs champs), description de l'environnement (grille, world bounds), `save_format_version`, `engine_version`. Format inconnu ou incompatible → restauration refusée.  
-   - **Sauvegarde future** : à chaque modification structurelle des objets (ajout/suppression de champs), `format_version` est incrémenté. Le moteur peut choisir d'appliquer des migrations simples (ex. conversion de anciens formats vers le nouveau) ou simplement exiger un nouveau départ.  
+## 3. Suivi des sujets M1
 
-9. **Tests unitaires et tests de simulation** — Tests de réproductibilité graine (3 exécutions comparatives), tests bilan énergétique sur N cycles, tests scénarios nutritifs (clos vs alimenté), tests mortalité déclenchement.  
-   - **Statut** : Non commencé.  
+Légende des statuts de conception : **validée** (décision ou document validé) ; **prête pour validation** (harmonisée, en attente de validation humaine finale) ; **décision ouverte** (à trancher).
 
-10. **Visualisation dans Godot** — Représentation sphère Godot taille variable selon taille/réserves organisme. Couleur selon paramètre. Aucune logique dans Node — affichage pull from état données pures.  
-    - **Statut** : Non commencé.  
+| # | Sujet | Conception | Implémentation | Tests existants | Tests à écrire |
+|---|-------|------------|----------------|-----------------|----------------|
+| 1 | Structure d'un organisme | **Validée** (01 V2.5.2 ; structure `Organism` en 02 §3.3) | Non commencée | Aucun | T-01, T-12, T-13 (01) |
+| 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | Non commencée | Stubs `Substance` et `SubstanceRegistry` : 11 assertions (stub, PASS) | Registre réel, stocks, renouvellement (04 §5.3) |
+| 3 | Modèle énergétique (`ΔR = gain − dépense`, maintenance, déplacement, seuil de mortalité) | **Validée** (01 §6, T-02 à T-05) ; `EnergySystem` **prêt pour validation** (03 §2.G) | Non commencée | Aucun | Bilan énergétique, mortalité (04 §5.3) |
+| 4 | Modèle simplifié de matière (absorbée, assimilée, perdue) | **Validée** (01 §9.3, 05 §6) | Non commencée | Aucun | Bilan matière, neutralisation (04 §5.3) |
+| 5 | Cycle fixe à 30 Hz | Ordre du cycle **validé** (01 §11.1) ; pseudo-code `run_cycle` **prêt pour validation** (03 §4) | Non commencée | Aucun | Abandon atomique, déterminisme (04 §5.3) |
+| 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
+| 7 | Mortalité et asphyxie | Mortalité énergétique **validée** (01 §6.5, T-03). **Décision ouverte** pour l'asphyxie : périmètre et seuil non arbitrés (hors moteur générique). | Non commencée | Aucun | Mortalité énergétique (04 §5.3) ; asphyxie après décision |
+| 8 | Déterminisme et sauvegarde | Décisions **A, C, D** et RNG Option 2 **validées** ; format JSON v1 et contrats de restauration **prêts pour validation** (02 §7–§8) | Non commencée | Aucun | Déterminisme, sauvegarde autonome, restauration invalide (04 §5.3) |
+| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Non commencée | **2 suites, 19 assertions, exécutées le 2026-12-28 : PASS** (sur des stubs, pas sur les contrats) | Voir 04 §5.3 et §6 |
+| 10 | Visualisation Godot | **Non conçue** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
+| 11 | Benchmark | **Non conçu** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 
-11. **Benchmark** — Procédure mesurer FPS, temps_cycle_ms, allocations_ms sur étapes org (10, 20, 50, 100, 200). Identifier limites configuration cible sans objectifs arbitraires imposés.  
-    - **Statut** : Non commencé.  
+Le sujet 2 n'est plus traité comme « zone d'influence par rayon » : cette formulation est supplantée par la grille 3D régulière (05 §3).
 
-## 2. Dépendances M1
+---
 
-- Godot 4.x installé  
-- Architecture M0 validée (référence docs/adr/0001-architecture-m0.md)  
-- Aucun framework externe requis (natif Godot privilégié)  
-- Jolt Physics non inclus M1  
+## 4. Tests
 
-## 3. Objectifs M1 (définition en cours)
+- **Tests existants et exécutés** : `TestSubstances` (11 assertions) et `TestReactionValidator` (8 assertions), résultat PASS, code de sortie 0, avec Godot 4.8.stable (`tests/run_tests.ps1`). Ces tests valident des stubs, pas les contrats des documents 02 et 03.
+- **Tests présents mais non exécutés** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8).
+- **Tests à écrire** : voir `design/04-strategie-tests-tdd.md` §5.3 (dix blocs, dont allocation concurrente, neutralisation, renouvellement, bilan énergétique, abandon atomique, déterminisme, sauvegarde autonome et restauration invalide).
 
-- Premier prototype fonctionnel organisme unicellulaire dans environnement aquatique basique.  
-- Bilan énergétique vérifiable ΔE = gained - consumed.  
-- Reproductibilité graine à décimale préservée.  
-- FPS stable avec N org (limites à identifier via benchmark).  
+Aucun de ces tests à écrire n'est déclaré existant.
 
-## 4. État d'avancement
+---
 
-| Sujet | Avancement |
-|-------|------------|
-| Structure données organisme | Conception finalisée, décision arbitrée (Option 2 RNG), implémentation en cours |
-| Structure sources nutritives | Non commencé |
-| Modèle énergétique | Non commencé |
-| Modèle matière simplifié | Non commencé |
-| Cycle fixe 30 Hz | Non commencé |
-| Règles mouvement | Non commencé |
-| Mortalité/asphyxie | Non commencé |
-| Déterminisme/sauvegarde | Non commencé |
-| Tests unitaires/simulation | Non commencé |
-| Visualisation Godot | Non commencé |
-| Benchmark | Non commencé |
+## 5. Décisions encore ouvertes
 
-## 5. Next Steps (prochainement)
+1. **Tolérances numériques** (bloquant pour `EnvironmentGrid.read_stock` et ses tests) : valeur du seuil de neutralisation τ, convention pour `stock = τ`, tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0`, valeur de `ε_dir`. **Aucune valeur n'est inventée.** À finaliser avant l'implémentation du composant concerné (01 §9.3, 03 §10.1).
+2. **Asphyxie** (sujet 7) : périmètre M1 et seuil de mortalité associé non arbitrés.
+3. **Catégorie d'erreur d'une référence de réaction inconnue** : `INVALID_CONFIG` retenu (catégorie existante). Aucune catégorie `UNKNOWN_REACTION` n'a été ajoutée ; à confirmer (03 §10.11).
+4. **Dérivation des identifiants RNG** : fonction de dérivation non fixée, à documenter à l'implémentation (01 §12, 03 §2.I).
+5. **Type de `SimulationConfig.grid`** : `Environment`, dont `cells` reste vide en configuration. Un type de géométrie distinct serait préférable ; non bloquant (03 §10.8).
+6. **Nomenclature des réserves** : `reserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Pré-existant dans 01 (lecture seule) ; 03 utilise `reserves_debut`.
+7. **Mécanisme `OpResult` / `try(r)` en GDScript** : convention de spécification ; écriture exacte à choisir à l'implémentation (03 §10.10).
+8. **Écarts numériques d'opération** : 01 §9.3 demande de les tracer séparément des neutralisations. Lieu et format de cette trace à décider (03 §10.7).
 
-1. Analyse détaillée de chaque sujet M1.  
-2. Proposition de décisions de conception pour chaque sujet.  
-3. Validation humaine des décisions de conception M1.  
-4. Début implémentation M1 après validation complète.  
+---
 
-## 6. Décisions arbitrées et finalisées
+## 6. Points bloquants
 
-### Décision 1 — Stratégie RNG : **Option 2** (génération déterministe par événement, sans état RNG persistant)
+- **Validation documentaire** : aucun point bloquant. Les décisions nécessaires sont tranchées (A, B, C, D).
+- **Implémentation** : le point 1 de la section 5 (tolérances) bloque l'implémentation de `EnvironmentGrid.read_stock` et de ses tests.
+- **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Hors périmètre de cette mission (aucun code de test modifié) ; à corriger avant son utilisation.
 
-- **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.  
-- Conséquence : aucun champ `rng_state` n'est nécessaire dans `SimulationState` ; la stratégie Option 2 ne conserve aucun état RNG persistant ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
+---
 
-### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
+## 7. Synthèse des décisions humaines intégrées
 
-- Le modèle « zone = position exacte, sans partage » n'est pas retenu pour M1 : il empêche la sémantique de partage de stocks entre organismes de même cellule (§9.1/§9.2) et alourdit le modèle. La grille 3D régulière (§9.1) est confirmée, avec `grid_origin = world_min` (convention recommandée).
+- Persistance : sauvegarde JSON autonome (décision A).
+- Erreurs : abandon complet du cycle, sans mode dégradé (décision B).
+- Restauration : refus de toute sauvegarde non conforme, sans restauration forcée ni valeur par défaut (décision C).
+- Indexation : `cell_id = x + grid_dims.x * (y + grid_dims.y * z)` partout (décision D).
 
-### Décision 3 — Tolérances numériques : politique à documenter à l'implémentation
+Ces décisions sont **validées par l'utilisateur** : elles ne sont pas des propositions.
 
-- Le document maintient la politique de tolérances par domaine (§9.3 du design organismique, §9.3 de ce document) sans fixer de valeurs arbitraires.  
-- Les valeurs de référence pour l'implémentation (ex. : seuil de neutralisation UQS ≈ 0, seuil de normalité direction ε_dir ≈ 1e-3) seront documentées dans la spécification d'implémentation et couvertes par les tests (cas proches des seuils).
+---
 
-### Décision 4 — Cartographie des IDs RNG : confirmée par identifiant d'événement
+## 8. Prochaines étapes
 
-- Identifiant d'événement aléatoire : `seed + organism.id + cycle (numéro absolu) + type d'événement + contexte_index le cas échéant` (§12.1 du design organismique). Ce mapping est confirmé (option unique retenue).
+1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi.
+2. Décision sur les tolérances numériques (section 5, point 1), puis sur l'asphyxie (point 2).
+3. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
+4. Mesures de performance (sujet 11) une fois le socle fonctionnel.
 
-### Décision 5 — Versionnement initial du format de sauvegarde : **1**
+---
 
-- Au lancement M1, `save_format_version = 1`. Tout changement structurel des objets incrémente `format_version` (§8.1) et bloque la restauration des formats incompatibles.
+## 9. Références
 
-## 7. Décisions résolues (non bloquantes pour M1 conception)
-
-| Décision | Statut | Pourquoi non bloquante pour M1 conception |
-|----------|--------|-------------------------------------------|
-| Stratégie RNG | **Résolue : Option 2** (génération déterministe par événement) | Critères et interfaces définis ; Option unique retenue |
-| Grille spatiale | **Confirmée : grille 3D régulière** | Spécification opérationnelle suffisante pour coder |
-| Calibration paramètres | Expérimental | Contraintes et sémantique définies |
-| Seuils de tolérance numériques | Par domaine, à documenter à l'implémentation | Politique et tests imposés |
-| Cartographie des IDs RNG | **Résolue** : identifiant `seed + organism.id + cycle + event_type + context_index` | Détermine les identifiants d'événements ; aucune clé dans un état RNG persistant. |
-| Versionnement initial du format de sauvegarde | **Résolue : version 1** | Impact sur la gestion des sauvegardes anciennes ; incrémenté à chaque changement structurel. |
-
-Les décisions restantes (tolérances numériques) n'empêchent pas la définition actuelle du modèle de données ; elles seront finalisées avant l'implémentation M1 proprement dite.
-
-## 8. Conformité aux décisions M0/M1
-
-- Architecture M0 valide (référence docs/adr/0001-architecture-m0.md)  
-- Aucun framework externe requis (natif Godot privilégié)  
-- Jolt Physics non inclus M1  
-- Simulation indépendante du rendu ✓  
-- Déterminisme (ordre canonique, graine) ✓  
-- Typage strict ✓  
-- Aucune base externe ✓  
-- Pas de génome/mutation ✓  
-- Invariants explicites ✓  
-- Erreurs signalées, jamais corrigées silencieusement ✓  
-- Respect philosophie scientifique A/B/C et décisions M0 ✓  
-
-## 9. Points critiques à vérifier avant implémentation
-
-1. **RNG arbitrée (Option 2)** : confirmer que l'algorithme de dérivation des identifiants d'événements est déterministe et documenté.  
-2. **Grille 3D régulière** : valider que `grid_origin = world_min` et `grid_dims` sont correctement spécifiés dans les configurations de scénario.  
-3. **Tolérances numériques** : documenter la politique par domaine (UQS, UE, direction, etc.) sans fixer de valeurs arbitraires.  
-4. **Sauvegarde JSON** : valider que le format JSON avec `format_version = 1` permet la restauration exacte des états.  
-5. **Tests unitaires** : valider que les stubs `test_substances.gd` et `test_reaction_validator.gd` sont valides GDScript 4.x et testent les cas limites.  
-6. **Runner de tests** : valider que `test_runner_main.gd` (SceneTree) et `test_runner.gd` (SceneTree) fonctionnent en mode headless avec Godot 4.8.  
-7. **Tests existants** : valider que `test_substances.gd` et `test_reaction_validator.gd` exécutent réellement des assertions et retournent des codes de sortie fiables.  
-8. **Blocages** : vérifier que la configuration des tests (paths, exécutables Godot) permet une exécution headless réussie.  
-
-## 10. Prochaines étapes
-
-1. Finaliser la spécification des fournisseurs de ressources (nutriments) — sujet **Non commencé**.  
-2. Finaliser la spécification du modèle énergétique — sujet **Non commencé**.  
-3. Finaliser la spécification du modèle de matière — sujet **Non commencé**.  
-4. Définir les cas de test pour chaque fonctionnalité.  
-5. Implémenter M1 en itérations incrémentales.  
-6. Exécuter les tests unitaires à chaque itération.  
-7. Valider la reproductibilité avec la graine spécifiée.  
-8. Valider la cohérence avec les décisions M0.  
-
-Les décisions déjà arbitrées (stratégie RNG Option 2, grille 3D régulière, versionnement sauvegarde) ne nécessitent pas de révalidation.
-
-## 11. Conclusion
-
-Le modèle M1 est prêt à servir de référence de conception pour l'implémentation, sous réserve des sujets encore non commencés (nutriments, modèle énergétique, modèle de matière). Les décisions critiques sont arbitrées, et l'infrastructure de tests est prête pour valider l'implémentation incrémentale.
+- `design/01-organisme-unicellulaire.md` (V2.5.2, validé)
+- `design/02-modele-donnees-et-persistance.md`
+- `design/03-interfaces-composants.md`
+- `design/04-strategie-tests-tdd.md`
+- `design/05-sources-substances-environnement.md` (V2.6.0, validé)
+- `M1_Corrective_Report.md` (historique des corrections)
+- `docs/adr/0001-architecture-m0.md` (architecture M0)
