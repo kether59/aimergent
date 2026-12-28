@@ -84,7 +84,7 @@ Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
 ### Décision 1 — Stratégie RNG : **Option 2** (génération déterministe par événement, sans état RNG persistant)
 
 - **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.  
-- Conséquence : la clé `rng_state` dans `SimulationState` ne conserve pas d'état par générateur ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
+- Conséquence : aucun champ `rng_state` n'est nécessaire dans `SimulationState` ; la stratégie Option 2 ne conserve aucun état RNG persistant ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
 
 ### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
 

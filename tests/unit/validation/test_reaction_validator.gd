@@ -25,6 +25,18 @@ func run_test(t: TestHarness) -> void:
 	bad_coeff.products.append([2, 1.0])
 	t.ok(not validator.validate(bad_coeff), "coefficient <= 0 invalide")
 
+	# --- Test coefficient NaN ---
+	var nan_coeff = MetabolicReaction.new()
+	nan_coeff.reactants.append([1, float("nan")])
+	nan_coeff.products.append([2, 1.0])
+	t.ok(not validator.validate(nan_coeff), "coefficient NaN invalide")
+
+	# --- Test coefficient INF ---
+	var inf_coeff = MetabolicReaction.new()
+	inf_coeff.reactants.append([1, float("inf")])
+	inf_coeff.products.append([2, 1.0])
+	t.ok(not validator.validate(inf_coeff), "coefficient INF invalide")
+
 	# --- Règle implémentée : aucun doublon intra-réactifs ---
 	var dup_reactants = MetabolicReaction.new()
 	dup_reactants.reactants.append([1, 1.0])
@@ -55,4 +67,4 @@ func run_test(t: TestHarness) -> void:
 	#   - solde net tous nuls avec `energie_attribuee_par_UR > 0`.
 
 func expected_assertions() -> int:
-	return 6
+	return 8

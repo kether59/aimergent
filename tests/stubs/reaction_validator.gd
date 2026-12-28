@@ -46,9 +46,7 @@ func _entries_valid(entries: Array) -> bool:
 		# coefficient doit être strictement positif (> 0) et fini (pas NaN ni INF)
 		if coefficient <= 0:
 			return false
-		if coefficient != coefficient:  # NaN check
-			return false
-		if coefficient > 1e308 or coefficient < -1e308:  # INF check (approx)
+		if not is_finite(coefficient):  # rejette NaN et INF (GDScript 4.x)
 			return false
 		# aucun doublon de substance_id
 		if seen.has(substance_id):
