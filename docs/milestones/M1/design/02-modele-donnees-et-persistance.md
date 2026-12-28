@@ -20,7 +20,7 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `grid_cfg: Environment`, `reaction_configs: Array[MetabolicReaction]`, `seed: int` |
 | **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: Environment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 
-> **Note** : GDScript 4.x n'a pas de types nullables (`String?`, `float?` n'existent pas). Les champs optionnels utilisent une valeur sentinelle documentée (`String = ""`, `float = 0.0`) ; la présence/absence réelle est tranchée par les règles de validation §5.1 et §6.1. Les énumérations sont décrites dans la section 4.
+> **Note** : GDScript 4.x n'a pas de types nullables (`String?`, `float?` n'existent pas). Les champs optionnels utilisent une valeur sentinelle documentée (`String = ""`, `float = 0.0`) ; la présence/absence réelle est tranchée par les règles de validation §5.1 et §6.1. Note : pour le champ `delta_g_reaction` du `MetabolicReaction`, la présence est quant à elle explicitée via le booléen `has_delta_g_reaction` (voir §3.2). Les énumérations sont décrites dans la section 4.
 
 ---
 

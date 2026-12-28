@@ -260,7 +260,7 @@ func register(sub: Substance) -> String:
     else:    self._registry[sub.id] = sub; return "OK"
 
 func get_substance(id: int) -> Substance:
-    return self._registry.get(id) or null
+    return self._registry.get(id)
 
 func validate_reference(org_id: int, rxn_id: int, sub_id: int) -> bool:
     return sub_id in self._registry

@@ -4,17 +4,11 @@
 # Périmètre du stub — règles structurelles minimales définies par la
 # conception M1 (docs/milestones/M1/design/02-modele-donnees §6.1, étape 2) :
 #   - au moins un réactif ET au moins un produit ;
-#   - chaque coefficient strictement positif (> 0) ;
+#   - chaque entrée doit contenir exactement 2 éléments ;
+#   - chaque substance_id doit être un entier valide ;
+#   - chaque coefficient doit être numérique, strictement positif (> 0)
+#     et fini (rejeter NaN et INF) ;
 #   - aucun doublon de substance_id intra-liste (réactifs ni produits).
-#
-# Règles NON implémentées dans ce stub (attendues du moteur réel) :
-#   - existence des substance_id dans le registre global ;
-#   - unicité du reaction_id dans la configuration ;
-#   - cohérence des champs ΔG (présence/type/conditions) ;
-#   - `fraction_recuperee` ∈ [0, 1] ;
-#   - `limite_debit` ≥ 0 ;
-#   - `conditions` vide en M1 ;
-#   - solde net tous nuls avec `energie_attribuee_par_UR > 0`.
 
 class_name ReactionValidator
 
@@ -32,17 +26,31 @@ func validate(reaction: MetabolicReaction) -> bool:
 	return true
 
 # Vérifie une liste d'entrées [substance_id, coefficient] :
-# entrée bien formée, coefficient > 0, aucun doublon de substance_id.
+# entrée bien formée (exactement 2 éléments), substance_id entier,
+# coefficient numérique strictement positif et fini (rejette NaN et INF),
+# aucun doublon de substance_id.
 func _entries_valid(entries: Array) -> bool:
 	var seen: Dictionary = {}
 	for entry in entries:
-		if not (entry is Array) or entry.size() < 2:
+		if not (entry is Array) or entry.size() != 2:
 			return false
 		var substance_id = entry[0]
 		var coefficient = entry[1]
-		var is_number: bool = typeof(coefficient) == TYPE_FLOAT or typeof(coefficient) == TYPE_INT
-		if not is_number or coefficient <= 0:
+		# substance_id doit être un entier valide
+		if typeof(substance_id) != TYPE_INT:
 			return false
+		# coefficient doit être numérique (int ou float)
+		var is_number: bool = typeof(coefficient) == TYPE_FLOAT or typeof(coefficient) == TYPE_INT
+		if not is_number:
+			return false
+		# coefficient doit être strictement positif (> 0) et fini (pas NaN ni INF)
+		if coefficient <= 0:
+			return false
+		if coefficient != coefficient:  # NaN check
+			return false
+		if coefficient > 1e308 or coefficient < -1e308:  # INF check (approx)
+			return false
+		# aucun doublon de substance_id
 		if seen.has(substance_id):
 			return false
 		seen[substance_id] = true

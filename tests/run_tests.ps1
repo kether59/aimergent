@@ -55,6 +55,12 @@ if (-not $ResolvedExe) {
     exit 1
 }
 
+# Vérification que le chemin résolu désigne un fichier exécutable (pas un répertoire).
+if (-not (Test-Path $ResolvedExe -PathType Leaf)) {
+    Write-Host "Le chemin Godot résolu n'est pas un fichier exécutable : $ResolvedExe" -ForegroundColor Red
+    exit 1
+}
+
 $ProjectDir = Split-Path -Parent $PSScriptRoot
 
 # Vérification de la version réelle du moteur avant exécution.

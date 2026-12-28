@@ -83,7 +83,6 @@ Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
 
 ### Décision 1 — Stratégie RNG : **Option 2** (génération déterministe par événement, sans état RNG persistant)
 
-- **Option 1** (générateurs avec état courant, sauvegardés/restaurés) a été écartée : elle introduit la complexité de la sérialisation d'état (moteur de PRNG, format, restauration exacte) pour un besoin M1 encore limité (renouvellement de direction uniquement).  
 - **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.  
 - Conséquence : la clé `rng_state` dans `SimulationState` ne conserve pas d'état par générateur ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
 
@@ -98,7 +97,7 @@ Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
 
 ### Décision 4 — Cartographie des IDs RNG : confirmée par identifiant d'événement
 
-- Identifiant d'événement aléatoire : `seed + organism.id + cycle (numéro absolu) + type d'événement + contexte_index le cas échéant` (§12.1 du design organismique). Ce mapping est confirmé et applicable aux deux options de RNG.
+- Identifiant d'événement aléatoire : `seed + organism.id + cycle (numéro absolu) + type d'événement + contexte_index le cas échéant` (§12.1 du design organismique). Ce mapping est confirmé (option unique retenue).
 
 ### Décision 5 — Versionnement initial du format de sauvegarde : **1**
 
@@ -108,7 +107,7 @@ Ces 11 sujets doivent être conçus en détail avant l'implémentation M1 :
 
 | Décision | Statut | Pourquoi non bloquante pour M1 conception |
 |----------|--------|-------------------------------------------|
-| Stratégie RNG | **Résolue : Option 2** (génération déterministe par événement) | Critères et interfaces définis ; les deux options sont spécifiées |
+| Stratégie RNG | **Résolue : Option 2** (génération déterministe par événement) | Critères et interfaces définis ; Option unique retenue |
 | Grille spatiale | **Confirmée : grille 3D régulière** | Spécification opérationnelle suffisante pour coder |
 | Calibration paramètres | Expérimental | Contraintes et sémantique définies |
 | Seuils de tolérance numériques | Par domaine, à documenter à l'implémentation | Politique et tests imposés |
@@ -138,7 +137,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 3. **Tolérances numériques** : documenter la politique par domaine (UQS, UE, direction, etc.) sans fixer de valeurs arbitraires.  
 4. **Sauvegarde JSON** : valider que le format JSON avec `format_version = 1` permet la restauration exacte des états.  
 5. **Tests unitaires** : valider que les stubs `test_substances.gd` et `test_reaction_validator.gd` sont valides GDScript 4.x et testent les cas limites.  
-6. **Runner de tests** : valider que `test_runner_main.gd` (SceneTree) et `test_runner.gd` (Node) fonctionnent en mode headless avec Godot 4.8.  
+6. **Runner de tests** : valider que `test_runner_main.gd` (SceneTree) et `test_runner.gd` (SceneTree) fonctionnent en mode headless avec Godot 4.8.  
 7. **Tests existants** : valider que `test_substances.gd` et `test_reaction_validator.gd` exécutent réellement des assertions et retournent des codes de sortie fiables.  
 8. **Blocages** : vérifier que la configuration des tests (paths, exécutables Godot) permet une exécution headless réussie.  
 
