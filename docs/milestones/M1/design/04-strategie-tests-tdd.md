@@ -6,7 +6,7 @@
 **Statut (2026-12-30)** :
 - synchronisation documentaire numérique float64 : **effectuée** ; stabilisation documentaire de cette conception : **effectuée** à cette date ;
 - validation humaine : **non accordée** ; cette conception n'est **pas** déclarée validée ;
-- contrat numérique float64 (01 §9.0, 02 §5.6, 03 §2.C), décisions D1 à D5 et règle des 15 chiffres significatifs : **validés par l'utilisateur, non implémentés** (`M1_In_Progress.md`, points 17 et 18) ;
+- contrat numérique float64 (01 §9.0, 02 §5.6, 03 §2.C), décisions D1 à D5 et règle des 15 chiffres significatifs : **validés par l'utilisateur, non implémentés** (`M1_In_Progress.md`, points 17 et 18) ; décision **τ-01** (2026-12-30, ADR-0002) : `τ = 0` en M1, neutralisation désactivée, non implémentée ;
 - migration float64 du code et des tests : **non implémentée** ; tests float64 décrits ci-dessous : **non écrits, non exécutés** ; les tests marqués « à écrire » ou « bloqué » n'existent pas ;
 - résultats historiques (348 assertions, implémentation float32, commit `e556073`) : **conservés séparément en §9.2** ; ils ne valident pas le contrat float64.
 
@@ -135,10 +135,12 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests
    - `ξ_effectif = min_s ξ_alloué(r, s)`.
    - Invariant : `0 ≤ ξ_effectif ≤ ξ_max ≤ limite_debit`.
    - `limite_debit = 0` donne `ξ_max = 0`.
-4. **Neutralisation et traçabilité** (01 §9.3, T-07, T-14 ; 03 §2.C, §9.5) **[bloqué : seuil τ et convention d'égalité, arbitrage humain]**
-   - Stock sous le seuil : `exploitable = 0`, `neutralized = stock_real`, stock comptable inchangé.
-   - Neutralisation pendant N cycles : comptée une seule fois, aucune perte cumulée.
-   - Valeurs proches du seuil : bloqué tant que le seuil n'est pas fixé (`M1_In_Progress.md`, point 1 des décisions ouvertes).
+4. **Stock exploitable et absence de neutralisation en M1** (01 §9.3, T-07, T-14 ; 03 §2.C, §9.5 ; décision τ-01, ADR-0002) — `τ = 0` ; ces tests sont à écrire, `read_stock` étant non implémenté.
+   - Stock strictement positif, fini et valide : `exploitable = stock`, `neutralized = 0`, stock comptable inchangé.
+   - Stock nul : `exploitable = 0`, aucune ressource disponible.
+   - Stock négatif : `INVARIANT_VIOLATION`, sans correction silencieuse.
+   - Aucune quantité positive n'est supprimée ou ignorée par un seuil.
+   - Les tests de neutralisation sous un seuil, multi-cycles et de valeurs proches d'un seuil ne s'appliquent qu'à un éventuel `τ > 0` futur, non décidé **[non applicable en M1]**.
 5. **Renouvellement** (05 §7.3, 03 §4 phase 5) : une partie est déjà couverte en float32 (`test_environment_grid.gd`, §6).
    - Appliqué après les réactions, une seule fois par cycle.
    - Taux nul : aucun changement.
@@ -335,7 +337,7 @@ Colonne « Statut » : **Exécuté (historique)** = exécuté sur l'implémentat
 | Allocation concurrente par `(cell_id, substance_id)` | 03 §2.E ; 05 §6 | Aucun | **Bloqué : `ResourceAllocator` non implémenté** ; §5.3.1, point 1 |
 | Réactifs multiples et stœchiométrie | 05 §6.4, §6.8 | Aucun | **Bloqué : `ResourceAllocator` et `MetabolismEngine` non implémentés** ; §5.3.1, point 2 |
 | Avancement effectif unique par réaction | 03 §2.E ; 05 §6.4 | Aucun | **Bloqué : `ResourceAllocator` et `MetabolismEngine` non implémentés** ; §5.3.1, point 3 |
-| Neutralisation et traçabilité | 01 §9.3, T-14 ; 03 §9.5 | Aucun | **Bloqué : seuil τ** ; §5.3.1, point 4 |
+| Stock exploitable en M1 (τ = 0), conservation, rejet des négatifs ; neutralisation désactivée | 01 §9.3, T-14 ; 03 §2.C, §9.5 ; τ-01 | Aucun | À écrire (`read_stock` non implémenté) ; §5.3.1, point 4 |
 | Bilan énergétique et mortalité | 01 T-02 à T-05 ; 03 §2.G | Aucun | **Bloqué : `EnergySystem` non implémenté** ; §5.3.1, point 6 |
 | Abandon atomique du cycle | 03 §1.1, §4 ; décision B | Aucun | **Bloqué : `SimulationEngine` non implémenté** ; §5.3.1, point 7 |
 
@@ -380,7 +382,7 @@ L'ordre suit les dépendances entre composants (01 §9.0, 02 §5.6, 03 §2.C).
 8. **Création de position d'organisme** (§5.3.D) : après `Organism` et `Vec3d`. **Bloqué par l'absence de composant.**
 9. **Directions et RNG** (§5.3.C, §5.3.E) : après `Vec3d`, `RandomService` et arbitrage de ε_dir et de la dérivation RNG.
 10. **Déplacement, énergie, cycle, sauvegarde** : après les composants correspondants. Bloqués.
-11. **Allocation, avancement, neutralisation** : après `MetabolismEngine`, `ResourceAllocator` et τ. Bloqués.
+11. **Allocation, avancement, neutralisation** : après `MetabolismEngine` et `ResourceAllocator` ; la neutralisation est désactivée en M1 (τ = 0, τ-01). Bloqués.
 
 Critère de sortie pour chaque étape : les assertions historiques restent vertes **tant que** leur étape n'est pas remplacée ; ensuite, le nombre d'assertions est recalculé et déclaré par suite. **Aucun test n'est supprimé sans remplacement documenté.**
 
@@ -393,7 +395,7 @@ Ces points ne sont **pas** résolus par cette conception. Aucun n'est une décis
 | Arbitrage | Référence | Tests concernés |
 |-----------|-----------|-----------------|
 | Valeur de `ε_dir` | 01 §10.2 ; 02 §5.6 | Directions Cas A hors tolérance ; contrôle de `‖d‖ ≈ 1` (§5.3.C) |
-| Seuil τ et convention d'égalité | 01 §9.3 ; 03 §10.1 | Neutralisation, `read_stock`, valeurs proches du seuil (§5.3.1, point 4) |
+| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | 03 §10.1 ; suivi, point 1 | `commit_reactions` |
 | Ordre définitif des tirages RNG | 01 §12.5 (point 2) | Déterminisme au-delà du tuplet ; tirages successifs (§5.3.E) |
 | Stratégie complète de dérivation RNG (bits, rejet, normalisation, sérialisation de l'identifiant) | 01 §12.5 (points 1, 3, 4, 5) ; 03 §10.12 | Conversion, rejet, normalisation, non-collision (§5.3.E) |
 | Comportement hors domaine de la conversion `n → u` | 01 §12.5 | Bornes `n < 0`, `n ≥ 2^53`, non-entiers (§5.3.E) |
@@ -449,7 +451,7 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
 - Les `null` passés comme paramètres typés (`Array[Cell]`, `Dictionary[int, Dictionary]`) et les non-dictionnaires comme valeurs de ce dictionnaire sont refusés par le moteur avant la fonction : aucun `OpResult`, et le processus ne se termine pas. Ils ne sont pas testables sans bloquer le runner ; voir `M1_In_Progress.md`, point 16.
 - **Reproductibilité et sauvegarde** : aucun test ne les couvre à ce jour ; aucune garantie multiplateforme n'est affirmée (§5.3.E, §5.3.F).
-- Paramètres de tolérance ou de seuil non fixés : `ε_dir` pour la validation des directions et `τ` pour la neutralisation restent des arbitrages ouverts (§8). Toute tolérance éventuelle dans un autre domaine doit être définie par le contrat propre à ce domaine. Aucune tolérance géométrique implicite n'est autorisée par le contrat numérique float64.
+- Paramètres de tolérance non fixés : `ε_dir` pour la validation des directions reste un arbitrage ouvert (§8). `τ = 0` pour les stocks (décision τ-01, ADR-0002). La tolérance d'arrondi de `commit_reactions` reste ouverte (§8). Toute tolérance éventuelle dans un autre domaine doit être définie par le contrat propre à ce domaine. Aucune tolérance géométrique implicite n'est autorisée par le contrat numérique float64.
 
 ---
 

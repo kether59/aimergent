@@ -34,6 +34,7 @@ Les documents de la section 6 à 12 sont ceux de M1. Le document `M1_Corrective_
 | Modèle de données, validation, persistance | `milestones/M1/design/02-modele-donnees-et-persistance.md` |
 | Interfaces, contrats `OpResult`, signatures | `milestones/M1/design/03-interfaces-composants.md` |
 | Tests, matrice de couverture, migration | `milestones/M1/design/04-strategie-tests-tdd.md` |
+| Seuil de neutralisation τ = 0 (décision τ-01) | `adr/0002-seuil-neutralisation-tau-zero-m1.md` |
 | Tolérances, seuils, contrat numérique float64, 15 chiffres | `milestones/M1/design/06-politique-numerique.md` (synthèse) ; sources : 01 §9.0 à §9.3, 02 §5.6, §6.1, §8.3 |
 | Décisions utilisateur, arbitrages ouverts, état d'avancement | `milestones/M1/M1_In_Progress.md` |
 | Termes et conventions de vocabulaire | `glossaire.md` |
@@ -42,5 +43,5 @@ Les documents de la section 6 à 12 sont ceux de M1. Le document `M1_Corrective_
 
 - Un statut « validé » ou « harmonisé » ne signifie pas que le code existe. Le code réel est décrit dans `M1_In_Progress.md`, section 3.
 - Une décision validée n'est pas la même chose qu'une décision implémentée (D1 à D5 et la règle des 15 chiffres sont validées, non implémentées).
-- Une valeur non fixée n'est pas une valeur nulle. τ et ε_dir sont ouverts ; voir `06-politique-numerique.md`.
+- Une valeur non fixée n'est pas une valeur nulle. τ = 0 en M1 (décision τ-01, ADR-0002) ; ε_dir et les tolérances d'arrondi restent ouverts ; voir `06-politique-numerique.md`.
 - Les chemins sont en minuscules : le dossier des décisions d'architecture est `docs/adr/`.

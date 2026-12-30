@@ -258,7 +258,7 @@ Pendant un cycle, pour un organisme et une réaction donnée :
 **Trois situations distinctes (réactifs) :**
 
 **Cas 1 — Réactif absent ou quantité exploitable nulle**  
-Le réactif est absent du stock local (quantité réelle = 0, §9.1 Cas B) **ou** sa quantité positive est entièrement neutralisée par la tolérance numérique applicable (§9.3), de sorte que `quantité_exploitable = 0`. Si ce réactif est indispensable, alors **ξ = 0** pour la réaction : aucun gain énergétique, **aucune** consommation de réactifs, **aucune** production de produits liée à cette réaction.
+Le réactif est absent du stock local (quantité réelle = 0, §9.1 Cas B) **ou** sa quantité positive est entièrement neutralisée par la tolérance numérique applicable (§9.3), de sorte que `quantité_exploitable = 0` (sans objet pour les stocks en M1, décision τ-01). Si ce réactif est indispensable, alors **ξ = 0** pour la réaction : aucun gain énergétique, **aucune** consommation de réactifs, **aucune** production de produits liée à cette réaction.
 
 **Cas 2 — Réactif présent en quantité positive mais limitante**  
 `quantité_exploitable > 0` mais insuffisante pour atteindre l'avancement maximal théorique (débit ou autres réactifs). La réaction **progresse partiellement** :  
@@ -591,6 +591,8 @@ Les organismes sont triés par `id` croissant et les réactions par `reaction_id
 
 Toutes les réactions candidates (y compris plusieurs réactions du même organisme) participent à la **même phase globale** de calcul des demandes, établies **avant** la résolution concurrentielle. L'allocation repose exclusivement sur les quantités exploitables, les coefficients stœchiométriques et les limites de débit.
 
+**Décision τ-01 (2026-12-30, ADR-0002)** : en M1, `τ = 0` pour les stocks UQS. Toute quantité strictement positive, finie et valide est exploitable ; un stock nul donne une quantité exploitable nulle ; un stock négatif est une violation d'invariant, jamais corrigée silencieusement. **La neutralisation des petites quantités positives est désactivée en M1** : les règles de neutralisation qui suivent, le cas « neutralisation totale » de T-07 et les cas de T-14 sous le seuil ne s'appliquent qu'à un éventuel seuil `τ > 0` futur, non décidé. Aucune quantité positive n'est supprimée ou ignorée par un seuil. Cette décision ne fixe ni les tolérances des bilans matière et énergie, ni `ε_dir`, ni les règles de dépassement dus aux arrondis.
+
 **Politique de tolérance numérique (exigence d'implémentation)** :
 
 Les grandeurs du modèle possèdent des unités et des ordres de grandeur différents (UQS, UE, mètres, directions sans dimension). Une tolérance absolue unique n'est **pas** appropriée.
@@ -807,7 +809,7 @@ Les tests ci-dessous sont dérivés des fonctionnalités M1 explicitement spéci
   - T-06 suppose des quantités **effectivement exploitables** après application des tolérances numériques.
 - **T-07 — Réaction non réalisable (ξ = 0)** :
   - **Absence réelle** : réactif déclaré absent du stock local (quantité réelle = 0, §9.1 Cas B) → `quantité_exploitable = 0` → ξ = 0 ; aucun gain énergétique ; **aucune** modification de stock pour cette réaction.
-  - **Neutralisation totale** : quantité réelle positive mais entièrement sous le seuil de tolérance → `quantité_exploitable = 0` → ξ = 0 ; aucun gain ; **aucune** consommation ; la quantité réelle **reste** dans le stock comptable (voir §9.3).
+  - **Neutralisation totale** (non applicable en M1, décision τ-01) : quantité réelle positive mais entièrement sous le seuil de tolérance → `quantité_exploitable = 0` → ξ = 0 ; aucun gain ; **aucune** consommation ; la quantité réelle **reste** dans le stock comptable (voir §9.3).
   - **Insuffisance ≠ absence** : une quantité exploitable strictement positive mais limitante relève de T-06 (réaction partielle), **pas** de T-07.
   - Une substance **inconnue du registre** (§9.1 Cas C) est un **rejet de configuration**, pas un simple ξ = 0.
 - **T-08 — Plafond de débit** : ξ ≤ `limite_debit` (UR/cycle).
@@ -825,9 +827,9 @@ Les tests ci-dessous sont dérivés des fonctionnalités M1 explicitement spéci
   - **Cas B (RNG)** — un vecteur brut fini et non nul est normalisé avant utilisation ; un vecteur nul ou non fini rend l'événement invalide (traitement explicite, pas de remplacement silencieux) ; la contrainte « norme ≈ 1 avant normalisation » du Cas A ne s'applique pas au vecteur aléatoire brut ;
   - aucune stratégie RNG particulière n'est imposée.
 - **T-13 — Post-mortalité** : un organisme mort n'incrémente plus `cycles_lived` aux cycles suivants, ne reçoit plus de tirage RNG ni de mise à jour de direction.
-- **T-14 — Conservation comptable de la matière et tolérances** : pour chaque réaction, Δréactifs = −ξ × coefficients et Δproduits = +ξ × coefficients ; une réaction sans produit est rejetée à la configuration. Vérifications numériques explicites :
+- **T-14 — Conservation comptable de la matière et tolérances** (cas de neutralisation non applicables en M1, décision τ-01 ; la conservation comptable et le rejet des valeurs négatives restent applicables) : pour chaque réaction, Δréactifs = −ξ × coefficients et Δproduits = +ξ × coefficients ; une réaction sans produit est rejetée à la configuration. Vérifications numériques explicites :
   - valeur positive **juste au-dessus** du seuil de domaine → non neutralisée (`quantité_exploitable = quantité_réelle`) ;
-  - valeur positive **juste en dessous** du seuil → `quantité_exploitable = 0`, mais **quantité réelle conservée** dans le stock comptable (pas de suppression silencieuse) ;
+  - (non applicable en M1, τ-01) valeur positive **juste en dessous** du seuil → `quantité_exploitable = 0`, mais **quantité réelle conservée** dans le stock comptable (pas de suppression silencieuse) ;
   - valeur **égale au seuil** → selon la convention de comparaison documentée ;
   - une quantité neutralisée **n'est pas consommée** par une réaction (ξ calculé sans elle) et **n'est pas** supprimée du stock ;
   - **identification** des quantités neutralisées et observation des écarts ; **pas de double comptabilisation** (ni comme réactif consommé, ni deux fois dans les écarts) ;
@@ -1046,8 +1048,8 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 | Positions initiales finies et dans le volume (rejet, pas clamp) | PASS | §3.1, T-16 |
 | Substances absentes (0 UQS) vs inconnues (rejet) | PASS | §9.1, T-06, T-07 |
 | Réactions partielles (ξ > 0 limitant) vs ξ = 0 | PASS | §5.2, T-06, T-07 |
-| Quantités neutralisées conservées comptablement | PASS | §9.3, T-14 |
-| Neutralisation multi-cycles ≠ cumul de pertes | PASS | §9.3, T-14 |
+| Quantités neutralisées conservées comptablement (historique V2.5.2 ; sans objet en M1, décision τ-01) | PASS | §9.3, T-14 |
+| Neutralisation multi-cycles ≠ cumul de pertes (historique V2.5.2 ; sans objet en M1, décision τ-01) | PASS | §9.3, T-14 |
 | Réactions concurrentes même organisme, sans priorité | PASS | §5.2, §9.3, T-09 |
 | Invariants stock init vs exécution (T-20) | PASS | §9.1, T-20 |
 | Débordements géométriques intermédiaires | PASS | §9.1, T-18 |

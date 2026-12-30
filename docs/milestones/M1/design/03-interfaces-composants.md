@@ -103,7 +103,9 @@ Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures
 - `exploitable` : la quantité utilisée par le calcul d'avancement (MetabolismEngine) **et** par l'allocation (ResourceAllocator) ;
 - `neutralized` : la quantité présente mais non prise en compte pendant le cycle.
 
-Selon 01 §9.3 et T-07/T-14, la neutralisation est **binaire** : un stock strictement positif situé sous le seuil est entièrement neutralisé (`exploitable = 0`, `neutralized = stock_real`) ; un stock au-dessus du seuil ne l'est pas (`exploitable = stock_real`, `neutralized = 0`). Aucune neutralisation partielle n'est définie dans les documents de référence, et ce document n'en invente pas. La convention pour un stock exactement égal au seuil et la valeur du seuil ne sont pas fixées (§10, point 1).
+**Décision τ-01 (2026-12-30, ADR-0002)** : en M1, `τ = 0`. Toute quantité strictement positive, finie et valide est exploitable (`exploitable = stock_real`, `neutralized = 0`). Un stock nul donne `exploitable = 0`, `neutralized = 0`. Un stock négatif est une violation d'invariant, jamais corrigée silencieusement. La neutralisation des petites quantités positives est **désactivée en M1** : `neutralized` vaut donc `0` pour tout stock. Aucune quantité positive n'est ignorée par application d'un seuil.
+
+Les règles de neutralisation binaire de 01 §9.3 et T-07/T-14 (`exploitable = 0`, `neutralized = stock_real` sous le seuil) ne s'appliquent qu'à un éventuel seuil `τ > 0` futur, non décidé. Aucune neutralisation partielle n'est définie dans les documents de référence, et ce document n'en invente pas.
 
 Propriétés garanties :
 - une quantité neutralisée reste dans `stock_real` ; elle n'est ni consommée, ni produite, ni supprimée ;
@@ -116,7 +118,7 @@ Propriétés garanties :
 2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
-5. **Non implémentées** : `read_stock` et `commit_reactions`, bloquées par le seuil de tolérance (05 §13, 01 §9.3) et par l'allocation.
+5. **Non implémentées** : `read_stock` n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par les tolérances d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0` (non fixées, §10, point 1) et par l'allocation.
 6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
 8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
@@ -383,7 +385,7 @@ func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegist
 # EnvironmentGrid (fonctions statiques)
 static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
 static func cell_for_position(p: Vec3d, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
-static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ : seuil non fixé
+static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ ; τ = 0 (décision τ-01)
 static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
 static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
@@ -511,17 +513,19 @@ Le tri canonique (`cell_id`, `organism_id`, `reaction_id`) fixe l'ordre des somm
 
 ---
 
-### 9.5 Neutralisation : traçabilité sans perte (symbolique, seuil τ non fixé)
+### 9.5 Stock exploitable et absence de neutralisation en M1 (τ = 0, décision τ-01)
 
-Stock réel `s` dans une cellule. Le seuil `τ` est un paramètre de politique non fixé ici (§10, point 1) ; l'exemple reste symbolique.
+Stock réel `s` dans une cellule, en M1 (`τ = 0`).
 
-- Cas `s ≤ τ` (convention d'égalité à fixer) : `read_stock(s) = {stock_real: s, exploitable: 0, neutralized: s}`.
-- Cas `s > τ` : `read_stock(s) = {stock_real: s, exploitable: s, neutralized: 0}`.
+- Cas `s > 0` : `read_stock(s) = {stock_real: s, exploitable: s, neutralized: 0}`.
+- Cas `s = 0` : `read_stock(s) = {stock_real: 0, exploitable: 0, neutralized: 0}`. Aucune ressource disponible.
+- Cas `s < 0` : violation d'invariant ; `read_stock` retourne `ERROR` avec `INVARIANT_VIOLATION` (catégorie de §1.1), et le stock n'est pas corrigé.
 
-Cas `s ≤ τ`, pendant N cycles sans renouvellement :
-- cycle 1 : `neutralized = s` ; aucune demande ne porte sur `s` ; aucune consommation ; `commit_reactions` ne modifie pas `s` ;
-- cycle k : même résultat ; le stock comptable reste `s` ;
-- après N cycles : stock `s`, perte cumulée `0`, neutralisation constatée N fois mais comptée une seule fois dans le stock (01 T-14).
+Cas `s > 0`, pendant N cycles sans renouvellement et sans consommation :
+- chaque cycle : `exploitable = s`, `neutralized = 0` ; aucune perte ;
+- après N cycles : stock `s`, perte cumulée `0`.
+
+Les cas de neutralisation sous un seuil (01 T-07, T-14) relèvent d'un éventuel `τ > 0` futur et ne sont pas exemplifiés ici.
 
 ### 9.6 Demande réactionnelle à plusieurs réactifs
 
@@ -545,7 +549,7 @@ Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState`
 
 Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
-1. **Seuils de tolérance (bloquant pour `read_stock` et ses tests).** 01 §9.3 exige une politique par domaine sans valeur fixée. Il faut décider : la valeur de `τ`, la convention pour `s = τ`, et la tolérance d'arrondi acceptable dans `C_total ≤ Q` et `stock_final ≥ 0`. Sans tolérance, un dépassement d'arrondi est signalé comme erreur.
+1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. Restent à décider : la tolérance d'arrondi acceptable dans `C_total ≤ Q` et `stock_final ≥ 0`. Sans tolérance, un dépassement d'arrondi est signalé comme erreur. Les autres domaines de tolérance (01 §9.3) restent à définir.
 2. **Convention `D = 0` — résolue.** Alignée sur 01 §9.3 (`f = 0`) ; 05 §6.3 est harmonisé. Sans effet sur les résultats (`ξ_alloué = 0`).
 3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
 4. **Convention `cell_id` — résolue (décision humaine D).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5), appliquée à l'indice `(x, y, z)` de 01 §9.1 et à 05 §3.

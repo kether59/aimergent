@@ -15,9 +15,9 @@ Les termes sont regroupés selon leur nature. Une même abréviation peut avoir 
 | **Substance** | Entité identifiée par un `substance_id` entier, avec un nom, une formule optionnelle et une unité (`"UQS"`). | 02 §3.1 ; 05 §4 |
 | **Stock comptable** (`stock_real`) | Quantité réellement enregistrée dans `Cell.substances`. Seules les consommations et productions effectives la modifient. | 05 §2 et §6.10 ; 03 §1.2 |
 | **Quantité exploitable** (`exploitable`) | Quantité retenue par les calculs d'avancement et d'allocation **après** application de la politique de tolérance. Elle ne remplace jamais le stock comptable. | 05 §2 ; 01 §9.3 ; 03 §2.C |
-| **Quantité neutralisée** (`neutralized`) | Portion du stock présente mais non prise en compte pendant le cycle. Elle n'est ni consommée ni supprimée. | 01 §9.3 ; 03 §2.C |
+| **Quantité neutralisée** (`neutralized`) | Portion du stock présente mais non prise en compte pendant le cycle. Elle n'est ni consommée ni supprimée. **En M1, la neutralisation est désactivée** : `neutralized` vaut `0` (τ-01). | 01 §9.3 ; 03 §2.C ; ADR-0002 |
 | **Écart numérique** | Différence produite par une opération numérique (arrondi, agrégation). Elle est tracée séparément de la simple neutralisation. | 01 §9.3 |
-| **Seuil τ** | Seuil de neutralisation : sa valeur n'est **pas fixée**. | `M1_In_Progress.md`, point 1 de la section 5 ; 01 §9.3 |
+| **Seuil τ** | Seuil de neutralisation. **Décidé : τ = 0 en M1** (décision τ-01) : toute quantité strictement positive, finie et valide est exploitable. | ADR-0002 ; 01 §9.3 |
 | **Renouvellement** (`renewal_rates`) | Flux externe ajoutant une quantité à un stock de cellule et de substance, en UQS/cycle, après les réactions. | 05 §7.3 ; 02 §3.6 |
 | **Cellule** (`Cell`) | Unité spatiale de l'environnement, portant un stock par substance. | 02 §3.4 ; 05 §4 |
 
@@ -70,7 +70,7 @@ Les termes sont regroupés selon leur nature. Une même abréviation peut avoir 
 | **Hexadécimal IEEE 754** | Représentation exacte des bits d'un float64, en 16 caractères hexadécimaux. Forme autoritaire de persistance. | 02 §8.3 (A2) |
 | **15 chiffres significatifs** | Limite des entrées décimales de configuration et de littéraux. Au-delà, rejet ou écriture hexadécimale. Les zéros de tête et de fin ne sont pas comptés. | 02 §6.1 ; point 17 |
 | **ε_dir** | Tolérance de normalité des directions : `|‖d‖ − 1| ≤ ε_dir`. **Valeur non fixée.** | 01 §10.2 |
-| **τ** (seuil) | Voir §1. **Valeur non fixée.** | 01 §9.3 |
+| **τ** (seuil) | Voir §1 : `τ = 0` en M1 (décision τ-01). | ADR-0002 |
 | **Tolérance** | Écart accepté entre deux valeurs. En géométrie M1, elle est **nulle** (D4). Dans les autres domaines, elle doit être définie par domaine et n'est pas encore fixée. | 01 §9.3 ; 02 §5.6 |
 | **Tuplet RNG** | Identifiant d'un événement aléatoire : `(seed, organism_id, cycle, event_type, context_index)`. Les composantes ne sont jamais additionnées. | 01 §12.1 ; 03 §2.I |
 | **`seed`** | Graine explicite de la simulation. Entier : son relevé par Godot au-delà de 2^53 n'est pas arbitré. | 01 §12 ; 02 §8.3 |
@@ -85,7 +85,7 @@ Les termes sont regroupés selon leur nature. Une même abréviation peut avoir 
 | **Organisme** (`Organism`) | Unité biologique simulée ; ne correspond pas forcément à un nœud Godot. | 01 §3.1 ; AGENTS.md §5 |
 | **Cycle** | Unité de temps de la simulation. Pas fixe de 1/30 s en M1. | 01 §11.1 ; AGENTS.md §7 |
 | **Mortalité** | Fin de vie d'un organisme, déclenchée par un épuisement énergétique (`reserves ≤ 0`). L'asphyxie n'est pas arbitrée. | 01 §6.5, §8 ; suivi, point 2 |
-| **Neutralisation** | Traitement d'une petite quantité positive comme non exploitable, sans la retirer du stock. | 01 §9.3 |
+| **Neutralisation** | Traitement d'une petite quantité positive comme non exploitable, sans la retirer du stock. **Désactivée en M1** (τ-01). | 01 §9.3 ; ADR-0002 |
 
 ---
 
@@ -104,5 +104,6 @@ Les termes sont regroupés selon leur nature. Une même abréviation peut avoir 
 | **Catégorie d'erreur** | Code d'erreur d'un `OpResult` : par exemple `INVALID_VALUE`, `INVALID_TYPE`, `UNKNOWN_SUBSTANCE`, `INVALID_CELL`, `NUMERIC_OVERFLOW`, `RNG_INVALID` (réservé au tirage RNG). | 03 §1.1 ; 04 §5.3.A |
 | **`save_format_version`** | Version du format de sauvegarde. Valeur `1` au lancement de M1. | 02 §12, décision 5 |
 | **Décision A, B, C, D** | Décisions utilisateur validées : persistance autonome, abandon atomique du cycle, refus de toute restauration forcée, indexation des cellules. | `M1_In_Progress.md`, section 1 |
+| **τ-01** | Décision utilisateur : `τ = 0` en M1 ; neutralisation des petites quantités désactivée ; stock négatif = violation d'invariant. | ADR-0002 |
 | **D1 à D5, A1 à A5** | D1 à D5 : décisions numériques validées par l'utilisateur. A1 à A5 : arbitrages de synchronisation, à valider. | `M1_In_Progress.md`, points 18 et 19 |
 | **Stub** | Classe de test provisoire. Les stubs ont été retirés ; les tests s'exécutent sur les classes de production. | 04 §3 |

@@ -1,9 +1,9 @@
 # AIMERGENT — M1 : Politique numérique
 
 **Date** : 2026-12-30
-**Statut** : document de synthèse. Il **ne crée aucune décision nouvelle** : il regroupe ce qui est déjà décidé ou arbitré, et ce qui reste ouvert. **Validation humaine : non accordée.** Sauf mention contraire, rien de ce qui est décrit ici n'est implémenté dans `src/`.
+**Statut** : document de synthèse. Il **ne crée aucune décision nouvelle** : il regroupe ce qui est décidé ou arbitré, y compris la décision **τ-01** (`τ = 0`, ADR-0002, 2026-12-30), et ce qui reste ouvert. **Validation humaine : non accordée.** Sauf mention contraire, rien de ce qui est décrit ici n'est implémenté dans `src/`.
 
-**Sources faisant autorité** : 01 §9.0 à §9.3 et §12.5 ; 02 §5.6, §6.1, §8.3 ; 03 §2.C et §10 ; 05 §4 à §6 ; `M1_In_Progress.md`, section 5 (points 1, 14, 15, 17 à 20). En cas d'écart, ces documents prévalent sur ce résumé.
+**Sources faisant autorité** : ADR-0002 (décision τ-01) ; 01 §9.0 à §9.3 et §12.5 ; 02 §5.6, §6.1, §8.3 ; 03 §2.C et §10 ; 05 §4 à §6 ; `M1_In_Progress.md`, section 5 (points 1, 14, 15, 17 à 20). En cas d'écart, ces documents prévalent sur ce résumé.
 
 ---
 
@@ -13,7 +13,7 @@
 2. **Stock absent = 0 UQS.** Pour les stocks, 05 §3 et §5 fixent qu'une clé absente de `Cell.substances` vaut 0 UQS, et qu'une clé présente de valeur 0 est un stock nul. **Cette convention ne s'étend pas aux paramètres** : un paramètre non renseigné n'a pas la valeur 0.
 3. **Seuil ou tolérance non fixé : blocage.** Une fonction qui dépend d'un seuil non fixé ne peut pas être implémentée. Aucune valeur n'est inventée pour la débloquer.
 4. **Arrondi négatif : jamais silencieux.** Une valeur négative résultant d'une erreur d'arrondi est rejetée ou signalée explicitement ; elle n'est jamais convertie en zéro (01 §9.3).
-5. **Neutralisation et stock comptable.** La quantité réelle comptable reste dans le stock. Une quantité neutralisée n'est ni consommée, ni produite, ni supprimée, et n'est comptée qu'une fois même si elle reste sous le seuil pendant plusieurs cycles (01 §9.3, T-14 ; 03 §2.C).
+5. **Neutralisation et stock comptable.** La quantité réelle comptable reste dans le stock. Une quantité neutralisée n'est ni consommée, ni produite, ni supprimée, et n'est comptée qu'une fois même si elle reste sous le seuil pendant plusieurs cycles (01 §9.3, T-14 ; 03 §2.C). **En M1, la neutralisation des petites quantités positives est désactivée** (τ = 0, décision τ-01) : `neutralized` vaut `0`, et aucune quantité positive n'est ignorée.
 
 ---
 
@@ -32,7 +32,8 @@
 | Format hexadécimal canonique (16 caractères minuscules, signe de zéro conservé, NaN et ±∞ refusés) | **Arbitrage de synchronisation A2** | 02 §8.3 ; point 19 | Non implémenté |
 | Conversion RNG `u = n × 2^-53` pour `0 ≤ n < 2^53` | **Arbitrage de synchronisation A4** | 01 §12.5 ; point 19 | Non implémentée ; comportement hors domaine non spécifié |
 | Pas de `sin`, `cos`, `exp` pour les directions déterministes en M1 ; racine carrée autorisée | **Arbitrage de synchronisation A5** | 01 §9.0, §12.5 ; point 19 | Non implémenté |
-| Neutralisation binaire : stock strictement positif sous le seuil, entièrement neutralisé | **Règle de 01 V2.5.2 (validée)** ; seuil τ non fixé | 01 §9.3, T-07, T-14 ; 03 §2.C | Non implémentée (`read_stock` bloqué) |
+| Seuil `τ = 0` pour les stocks ; toute quantité strictement positive, finie et valide est exploitable ; neutralisation des petites quantités désactivée en M1 ; stock négatif = violation d'invariant, jamais corrigée | **Décision utilisateur validée (τ-01)** | ADR-0002 ; 01 §9.3 ; 03 §2.C, §9.5 | Non implémentée (`read_stock` non implémenté) |
+| Règles de neutralisation binaire sous un seuil (01 V2.5.2) | Applicables seulement à un éventuel seuil `τ > 0`, non décidé | 01 §9.3, T-07, T-14 | Sans objet en M1 |
 | Absence de clé = 0 UQS pour les stocks | **Convention de 05 V2.6.0 (validée)** | 05 §3, §5 | Non implémentée |
 | Soldes nets d'une réaction comparés exactement à `0.0` | **Choix d'implémentation de l'Implémentation 02**, non tranché par la politique | `M1_In_Progress.md`, section 3 ter | Implémenté dans `reaction_validator.gd` |
 
@@ -46,8 +47,6 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 | Point ouvert | Portée | Bloque |
 |--------------|--------|--------|
-| **τ**, seuil de neutralisation | Valeur non fixée (01 §9.3 ; 03 §10.1) | `EnvironmentGrid.read_stock`, `commit_reactions`, neutralisation (04 §5.3.1, point 4) |
-| Convention pour `stock = τ` (neutralisé ou exploitable ?) | Non arbitrée | `read_stock` |
 | Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
 | Tolérances par domaine (UQS, UE, distances) | Exigées par 01 §9.3 ; aucune valeur. Chaque domaine doit définir les siennes | Les fonctions du domaine concerné |
 | **ε_dir**, tolérance de normalité des directions | Valeur non fixée ; traitée séparément, dans le domaine des directions (01 §10.2) | Directions Cas A hors tolérance (04 §5.3.C). **Ne bloque pas `read_stock`** |
@@ -61,8 +60,8 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 ## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
 
-- **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il est donc bloqué par **τ**, par la convention `stock = τ`, et par la tolérance d'arrondi de la politique UQS. **ε_dir n'en fait pas partie.**
-- **`commit_reactions`** est bloqué par `read_stock`, par le seuil et la tolérance de `C_total ≤ Q`, et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
+- **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il reste à implémenter. **ε_dir n'en fait pas partie.**
+- **`commit_reactions`** reste bloqué par la tolérance d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0` (non fixée), par `read_stock` (à implémenter), et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
 - L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que le point 1 de la section 5 du suivi n'est pas tranché.
 
 ---
@@ -71,12 +70,12 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 - **A. Zéro de l'allocation** : 01 §9.3 demande `D_s == 0` « à tolérance flottante près à définir à l'implémentation ». 05 §6.3 indique au contraire qu'« aucun seuil arbitraire n'est appliqué à `D(s) == 0` ». Les deux formulations ne sont pas compatibles. À arbitrer.
 - **B. Comparaison exacte des soldes nets** : la comparaison à `0.0` dans `ReactionValidator` est un choix d'implémentation. Elle n'est pas une règle de la politique, qui exige une tolérance propre au domaine UQS. À confirmer lors de la définition de cette tolérance.
-- **C. Dénomination** : 03 §2.C décrit `read_stock` comme « unique implémentation » de la politique, alors que la politique elle-même n'est pas fixée. La formulation reste exacte tant que τ est ouvert, mais elle ne doit pas laisser croire que la politique existe.
+- **C. Dépassement d'arrondi** : 03 §10.1 propose, en l'absence de tolérance, de signaler comme erreur un dépassement de `C_total ≤ Q` ou de `stock_final ≥ 0`. Ce point n'est pas tranché.
 
 ---
 
 ## 6. Ce que ce document ne fait pas
 
-- Il ne fixe aucune valeur de τ, de ε_dir ni de tolérance.
+- Il ne fixe aucune valeur de ε_dir ni de tolérance. La seule valeur de seuil qu'il reprend, `τ = 0`, provient de la décision τ-01 de l'utilisateur.
 - Il n'implémente rien et ne modifie aucun test.
 - Il ne valide aucun document de conception.

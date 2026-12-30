@@ -429,7 +429,7 @@ Les tests scientifiques doivent s'appuyer sur des phénomènes et données terre
 |-------|---------------|-------------------|
 | **Contrat `ResourceAllocator`** | Point résolu : 03 spécifie les demandes par réaction et le `ξ_effectif` par réaction (§2.E, §6). | Aucune action restante. |
 | **Configuration du renouvellement** | Point résolu : `renewal_rates[cell_id][substance_id]` est dans 02 §3.6 et persisté (§8). | Aucune action restante. |
-| **Tolérances numériques** | Les seuils numériques ne sont pas fixés dans les documents de conception ; la politique par domaine est centralisée dans 01, §9.3. | Définir les valeurs lors de la spécification d'implémentation, avec tests de seuils. |
+| **Tolérances numériques** | Le seuil de neutralisation est fixé à `τ = 0` en M1 (décision τ-01, ADR-0002) : toute quantité strictement positive, finie et valide est exploitable. Restent non fixées : les tolérances d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0`, les tolérances des bilans matière et énergie, `ε_dir`. La politique par domaine est centralisée dans 01, §9.3. | Définir les valeurs restantes lors de la spécification d'implémentation, avec tests de seuils. |
 | **Réservoir fini / plafond de stock** | Non nécessaire pour l'abstraction d'importation externe M1. | Reporter à une évolution ultérieure si un mécanisme physique de source finie est modélisé. |
 
 Aucune priorité entre organismes ou réactions, aucun renouvellement par organisme et aucun phénomène de production spontanée ne sont retenus dans cette proposition.
