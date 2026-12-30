@@ -1,6 +1,7 @@
 # AIMERGENT — Mission M1 : Conception du modèle de données GDScript et de persistance
 
 **Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées ; références 01 V2.5.2 (validé) et 05 V2.6.0 (validé). La validation finale du document appartient à l'utilisateur.
+**Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
 **Date** : 2026-12-28 (conception initiale : 2026-12-24)
 **Auteur** : OpenCode
 
@@ -14,9 +15,9 @@ Cette section recense toutes les structures de données nécessaires au fonction
 |-------|-------------|------------|
 | **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
 | **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.ABSENT`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
-| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
+| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vec3d`, `direction: Vec3d`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
 | **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : quantité comptable en UQS ; absence de clé = 0 UQS ; valeurs finies et ≥ 0 ; substance_id doit exister dans le registre) |
-| **AquaticEnvironment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
+| **AquaticEnvironment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vec3d`, `world_max: Vec3d`, `grid_origin: Vec3d`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
 | **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `seed: int`, `substances: Array[Substance]` (registre), `grid: AquaticEnvironment` (géométrie seule), `reactions: Array[MetabolicReaction]`, `initial_stocks: Dictionary[int, Dictionary]`, `renewal_rates: Dictionary[int, Dictionary]` |
 | **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: AquaticEnvironment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 | **ReactantDemand** | Demande d'un réactif pour une réaction (§3.8). | `substance_id`, `coefficient`, `required_quantity` |
@@ -162,10 +163,10 @@ var alive: bool
 var cycles_lived: int
 
 # Position dans le volume aquatique (m).
-var position: Vector3
+var position: Vec3d
 
 # Direction actuelle du mouvement (unitaire).
-var direction: Vector3
+var direction: Vec3d
 
 # Cycles restants avant renouvellement de direction.
 var direction_cycles_remaining: int
@@ -202,9 +203,9 @@ Statut Cell : **implémentée** (Implémentation 03, `src/data/cell.gd`).
 ```gdscript
 class_name AquaticEnvironment
 
-var world_min: Vector3
-var world_max: Vector3
-var grid_origin: Vector3
+var world_min: Vec3d
+var world_max: Vec3d
+var grid_origin: Vec3d
 var cell_size: float
 var grid_dims: Vector3i
 var cells: Array[Cell] = []
@@ -364,21 +365,22 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 | `limite_debit` | `float` | UR/cycle | Fini, ≥ 0. `0` : la réaction ne peut pas progresser (xi_max = 0). Aucun débit illimité. |
 | `alive` | `bool` | — | Immuable après décès. |
 | `cycles_lived` | `int` | cycles | Incrémenté chaque cycle pour organismes vivants au début. |
-| `position` | `Vector3` | m | Doit rester finie ; clamp aux bornes monde (§10.3). |
-| `direction` | `Vector3` | unitaire | Norme ≈ 1 tolérée (ε_dir). |
+| `position` | `Vec3d` (float64) | m | Doit rester finie ; clamp aux bornes monde (§10.3). |
+| `direction` | `Vec3d` (float64) | unitaire | Norme ≈ 1 tolérée (ε_dir). |
 | `direction_cycles_remaining` | `int` | cycles | Décrémenté chaque cycle. |
 | `reserves` | `float` | UE | Borné dans [0, reserves_max] via clamp unique (§6.5). |
 | `reserves_max` | `float` | UE | Fixe, issu de `SimulationConfig`. |
-| `dt` | `float` | s | >0, finie ; 1/30 s par défaut. |
+| `dt` | `float` | s | >0, finie ; `1.0 / 30.0` s par défaut (expression conforme à §6.1). |
 | `movement_speed` | `float` | m/s | ≥ 0. |
 | `movement_cost` | `float` | UE/m | ≥ 0. |
 | `direction_persistence_cycles` | `int` | cycles | ≥ 1. |
 | `maintenance_cost_per_second` | `float` | UE/s | ≥ 0. |
 | `reserves_initiales` | `float` | UE | >0, ≤ reserves_max. |
 | `seed` | `int` | — | Graine globale, dérivée aux sous-systèmes. |
-| `grid_origin`, `world_min`, `world_max` | `Vector3` | m | Finis, non NaN/∞. `grid_origin` = `world_min` exactement (convention M1). |
+| `grid_origin`, `world_min`, `world_max` | `Vec3d` (float64) | m | Finis, non NaN/∞. `grid_origin` == `world_min` (égalité stricte, arbitrage A3). |
 | `cell_size` | `float` | m | >0, finie. |
-| `grid_dims` | `Vector3i` | cellules | ≥1 par axe. |
+| `grid_dims` | `Vector3i` | cellules | ≥1 par axe. Entiers : représentation JSON habituelle. |
+| *Tout `float`* | *float64 (IEEE 754 binary64)* | — | *Encodage de persistance autoritaire : hexadécimal (§8.3).* |
 | `initial_stocks` | `Dictionary[int, Dictionary]` | UQS | Stock initial par cellule et substance ; clé absente = 0 UQS. |
 | `renewal_rates` | `Dictionary[int, Dictionary]` | UQS/cycle | Apport externe appliqué une fois par cycle ; clé absente = pas de renouvellement. |
 | `required_quantity`, `consumed_by_cell`, stocks | `float` | UQS | Quantités de substance. |
@@ -447,15 +449,26 @@ Règles d'identifiants et d'absence :
 
 ---
 
+### 5.6 Contrat float64 (D1, D4)
+
+- Toute grandeur `float` est un float64 (IEEE 754 binary64).
+- Positions, directions, `world_min`, `world_max` et `grid_origin` sont représentées par une structure dédiée `Vec3d` (composantes `x`, `y`, `z` de type `float`). « `Vec3d` » est un nom de travail. Les entiers (`grid_dims`) restent en `Vector3i`.
+- La couverture géométrique est comparée strictement sur les valeurs float64 représentées, sans tolérance géométrique implicite (D4). Les tolérances numériques de §5.5 ne s'appliquent pas à la géométrie.
+- Les `Vector3` de Godot (float32) ne sont utilisés qu'aux frontières explicites (rendu, API natives). Ils ne sont jamais une source de vérité.
+- Détails et statut : 01 §9.0.
+
 ## 6. Validation des données
 
 ### 6.1 Étapes de validation à l'initialisation
 
+**Règle normative des entrées décimales (validée, non implémentée ; seule définition normative, 01 §9.0 et 03 §2.J y renvoient)** : (1) **entrée décimale directe** : maximum **15 chiffres significatifs** ; au-delà, saisie rejetée explicitement (`INVALID_VALUE`) ou saisie en hexadécimal (§8.3). (2) **Expression arithmétique composée de littéraux conformes** : autorisée ; exemple `const SIMULATION_DT: float = 1.0 / 30.0`, chaque littéral respectant la règle. (3) **Résultat d'un calcul float64** : autorisé, même si sa représentation décimale dépasse 15 chiffres. (4) **Restauration exacte depuis une sauvegarde** : encodage hexadécimal IEEE 754 obligatoire (§8.3). **Comptage** : les zéros de tête et les zéros de fin de mantisse ne sont pas comptés ; l'exposant n'est pas compté. Cette règle s'applique à la configuration, aux littéraux numériques du code source et aux tests.
+
+
 1. **Registre des substances** : chaque `substance_id` référencé dans les réactions doit exister dans le registre global. ID dupliqués → rejet. Chaque `substance_id` de `initial_stocks` et de `renewal_rates` doit aussi exister dans le registre global : un identifiant inconnu entraîne le **rejet** de la configuration (il n'est jamais traité comme 0). Chaque `cell_id` de ces dictionnaires doit être un entier dans [0, N−1] (§5.5).
 2. **Chaque réaction** :
    - Au moins un réactif **et** au moins un produit. Rejet si absent.
-   - Coefficients strictement positifs (`> 0`). Rejection sinon.
-   - Aucun doublon intra‑liste de `substance_id` dans réactifs ni dans produits. Rejection sinon.
+   - Coefficients strictement positifs (`> 0`). Rejet sinon.
+   - Aucun doublon intra‑liste de `substance_id` dans réactifs ni dans produits. Rejet sinon.
    - Chevauchement réactif/produit autorisé, mais solde net calculé (`coefficient_produit − coefficient_réactif`). Si tous les soldes nets sont nuls **et** `energie_attribuee_par_UR > 0` → rejet (énergie attribuée sans transformation nette).
    - `delta_g_reaction` :
      - Absent → `delta_g_type` et `delta_g_conditions` doivent être absents.
@@ -493,10 +506,12 @@ Règles d'identifiants et d'absence :
 
 | Option | Facilité implémentation | Compatibilité Godot 4.x | Lisibilité/débogage | Performances (peu d'organismes) | Volume données | Versionnement | Sauvegarde/Restauration RNG | Reprise exacte simulation | Migrations futures | Dépendances externes |
 |--------|------------------------|-------------------------|----------------------|-----------------------------------|----------------|---------------|----------------------------|--------------------------|--------------------|----------------------|
-| **Sérialisation native Godot `Resource`** | Élevée (types Godot, auto‑save) | Parfaite (ressource Godot) | Élevée (format texte lisible via `ResourceSaver`) | Bonne | Faible à modéré (ressources files) | Possible via `class_name` + numéro de version | État RNG stocké dans ressource fille | Oui, si état RNG inclus | Facile (ajout de champs) | Aucun |
-| **Sauvegarde JSON structurée** | Moyenne (besoin d’écrire/lecture manuelle) | Parfaite (JSON de Godot) | Moyenne (texte, mais schema explicite) | Très bonne (textuel, léger) | Modéré (texte) | Possible via `save_format_version` | Reproductibilité par graine + identifiants d’événements | Oui, si identifiants d’événements inclus | Possible (ajout de nouveaux champs) | Aucun |
+| **Sérialisation native Godot `Resource`** | Élevée (types Godot, auto‑save) | Non vérifiée pour les float64 (aucune mesure) | Élevée (format texte lisible via `ResourceSaver`) | Bonne | Faible à modéré (ressources files) | Possible via `class_name` + numéro de version | État RNG stocké dans ressource fille | Oui, si état RNG inclus | Facile (ajout de champs) | Aucun |
+| **Sauvegarde JSON structurée** | Moyenne (besoin d’écrire/lecture manuelle) | Non exacte pour les float64 en nombres JSON (mesure : écarts de round-trip sous Godot 4.8) ; exacte pour les float64 encodés en hexadécimal (§8.3) | Moyenne (texte, mais schema explicite) | Très bonne (textuel, léger) | Modéré (texte) | Possible via `save_format_version` | Reproductibilité par graine + identifiants d’événements | Oui, si identifiants d’événements inclus | Possible (ajout de nouveaux champs) | Aucun |
 | **Sauvegarde binaire dédié** | Faible (code personnalisé) | Bonne (format propriétaire) | Faible (non lisible sans outils) | Excellente (compact) | Faible (binaire) | Personnalisé (magic number + version) | Doit être reproduit manuellement | Possible mais complexe | Difficile (schéma changeant) | Aucun |
 | **Base SQLite / DB externe** | Faible à moyenne (bibliothèque tierce) | Nécessite plugin ou gestion manuelle | Faible (requêtes SQL) | Juste (surhead DB) | Élevé (overhead) | Via migrations SQL | RNG difficile à mapper | Reprise complexe (queries) | Possible mais **surdimensionné** M1 | Oui (bibliotheque SQLite) |
+
+*Correction de cette évaluation* : la ligne « Parfaite (JSON de Godot) » de l'évaluation initiale était fausse pour les float64. Une mesure sous Godot 4.8 montre des écarts de round-trip pour les float64 écrits en nombres JSON. Le format retenu encode donc les float64 autoritaires en hexadécimal (§8.3) ; le choix de JSON comme format de sauvegarde reste inchangé.
 
 **Conclusion** : Pour M1, la **sauvegarde JSON structurée** offre le meilleur équilibre (révisé par la décision humaine A, §7.2 : sauvegarde autonome ; les `Resource` Godot ne servent qu'à éditer les scénarios) : lisibilité, pas de dépendance externe, versionnage natif via `save_format_version`, et reproductibilité assurée par la graine et les identifiants d'événements (stratégie RNG Option 2, sans état RNG persistant). Une base de données n'est justifiée que pour des scénarios d'exploitation grand public hors portée M1.
 
@@ -520,7 +535,7 @@ Règles d'identifiants et d'absence :
 
 ## 8. Format de sauvegarde proposé (JSON v1)
 
-Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **autonome** : elle contient la configuration complète nécessaire à sa restauration (registre `substances`, `reactions`, géométrie, paramètres, `seed`, `initial_stocks`, `renewal_rates`) ainsi que l'état dynamique. Aucun état RNG n'y figure. Aucune ressource externe n'est requise.
+Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **autonome** : elle contient la configuration complète nécessaire à sa restauration (registre `substances`, `reactions`, géométrie, paramètres, `seed`, `initial_stocks`, `renewal_rates`) ainsi que l'état dynamique. Aucun état RNG n'y figure. Aucune ressource externe n'est requise. Les `float` autoritaires sont encodés en hexadécimal float64 (§8.3).
 
 ```json
 {
@@ -529,45 +544,45 @@ Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **
   "absolute_cycle": 42,
   "config": {
     "seed": 12345,
-    "dt": 0.03333333333333333,
-    "movement_speed": 1.0,
-    "movement_cost": 1.0,
+    "dt": "3fa1111111111111",
+    "movement_speed": "3ff0000000000000",
+    "movement_cost": "3ff0000000000000",
     "direction_persistence_cycles": 30,
-    "maintenance_cost_per_second": 0.1,
-    "reserves_initiales": 250.0,
-    "reserves_max": 500.0,
+    "maintenance_cost_per_second": "3fb999999999999a",
+    "reserves_initiales": "406f400000000000",
+    "reserves_max": "407f400000000000",
     "grid": {
-      "world_min": {"x": -5.0, "y": 0.0, "z": -5.0},
-      "world_max": {"x": 5.0, "y": 10.0, "z": 5.0},
-      "grid_origin": {"x": -5.0, "y": 0.0, "z": -5.0},
-      "cell_size": 10.0,
+      "world_min": {"x": "c014000000000000", "y": "0000000000000000", "z": "c014000000000000"},
+      "world_max": {"x": "4014000000000000", "y": "4024000000000000", "z": "4014000000000000"},
+      "grid_origin": {"x": "c014000000000000", "y": "0000000000000000", "z": "c014000000000000"},
+      "cell_size": "4024000000000000",
       "grid_dims": {"x": 1, "y": 1, "z": 1}
     },
     "substances": [{"id": 201, "name": "glucose", "formula": "", "unit": "UQS"}, {"id": 301, "name": "lactate", "formula": "", "unit": "UQS"}],
     "reactions": [
-      {"reaction_id": 101, "reactants": [[201, 1.0]], "products": [[301, 2.0]],
-       "energie_attribuee_par_UR": 1.0, "fraction_recuperee": 0.5, "limite_debit": 10.0,
+      {"reaction_id": 101, "reactants": [[201, "3ff0000000000000"]], "products": [[301, "4000000000000000"]],
+       "energie_attribuee_par_UR": "3ff0000000000000", "fraction_recuperee": "3fe0000000000000", "limite_debit": "4024000000000000",
        "has_delta_g_reaction": false, "conditions": []}
     ],
-    "initial_stocks": {"0": {"201": 15.0}},
-    "renewal_rates": {"0": {"201": 0.5}}
+    "initial_stocks": {"0": {"201": "402e000000000000"}},
+    "renewal_rates": {"0": {"201": "3fe0000000000000"}}
   },
   "organisms": [
     {
       "id": 1,
       "alive": true,
       "cycles_lived": 15,
-      "position": {"x": 1.234, "y": 0.0, "z": -3.678},
-      "direction": {"x": 0.0, "y": 1.0, "z": 0.0},
+      "position": {"x": "3ff3be76c8b43958", "y": "0000000000000000", "z": "c00d6c8b43958106"},
+      "direction": {"x": "0000000000000000", "y": "3ff0000000000000", "z": "0000000000000000"},
       "direction_cycles_remaining": 5,
-      "reserves": 342.1,
-      "reserves_max": 500.0,
+      "reserves": "407561999999999a",
+      "reserves_max": "407f400000000000",
       "reactions": [101]
     }
   ],
   "environment": {
     "cells": [
-      {"substances": {"201": 15.0}}
+      {"substances": {"201": "402e000000000000"}}
     ]
   }
 }
@@ -579,11 +594,23 @@ Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **
 - Les clés JSON sont des chaînes : elles sont converties en entiers ; une clé non entière est refusée.
 - `config.substances` est le registre de la sauvegarde ; `config.reactions` est la configuration métabolique, validée à la restauration.
 - `environment` ne contient que `cells` : la géométrie est celle de `config.grid` (invariant : `AquaticEnvironment` en mémoire = `config.grid` + `cells`).
-- `Vector3` et `Vector3i` sont sérialisés en objets `{"x", "y", "z"}` ; les grandeurs sont des nombres JSON.
+- `Vec3d` est sérialisé en objet `{"x", "y", "z"}` dont chaque composante est une chaîne hexadécimale float64 (§8.3). `Vector3i` (`grid_dims`) est sérialisé en objet `{"x", "y", "z"}` d'entiers JSON. Les entiers, booléens et chaînes gardent leur représentation JSON habituelle.
 - `delta_g_reaction`, `delta_g_type` et `delta_g_conditions` sont absents si `has_delta_g_reaction` vaut `false` et obligatoires sinon ; ils ne sont jamais injectés par défaut.
 - Chaque substance contient `formula` (chaîne vide si la donnée n'a pas de formule) et `unit` (obligatoire, valeur `"UQS"`).
 - Chaque identifiant de `organisms[].reactions` doit exister dans `config.reactions`.
 - `environment.cells[i].substances` est l'état courant (stock comptable). `config.initial_stocks` est l'état initial du scénario et n'est jamais utilisé pour un cycle.
+
+### 8.3 Encodage float64 canonique (arbitrages A1 et A2)
+
+- **Périmètre (A1)** : toute valeur `float` autoritaire de l'état et de la configuration est encodée en hexadécimal float64. Sont concernés : la géométrie (`world_min`, `world_max`, `grid_origin`, `cell_size`), les positions et directions, les réserves, les stocks, les taux de renouvellement, les paramètres de configuration (`dt`, vitesses, coûts, seuils, coefficients, `energie_attribuee_par_UR`, `fraction_recuperee`, `limite_debit`, `maintenance_cost_per_second`, `reserves_initiales`, `reserves_max`), et tout autre `float` intervenant dans l'état ou le calcul.
+- **Hors périmètre** : entiers (identifiants, compteurs, `seed`, `grid_dims`, `save_format_version`, `absolute_cycle`), booléens et chaînes (noms, formules, unités). Ils conservent leur représentation JSON habituelle.
+- **Format canonique (A2)** : chaque float64 est une chaîne de exactement 16 caractères hexadécimaux minuscules (`0`-`9`, `a`-`f`), représentant directement son motif de bits IEEE 754 binary64. Le chiffre le plus significatif est écrit en premier. La convention ne dépend pas de l'endianness de la machine. Exemple : `1.0` s'écrit `"3ff0000000000000"`.
+- **Zéros** : `+0.0` s'écrit `"0000000000000000"` ; `-0.0` s'écrit `"8000000000000000"`. Le signe de zéro est préservé.
+- **Valeurs non finies** : NaN et ±∞ ne sont jamais encodés. Un encodage dont les trois premiers caractères valent `7ff` ou `fff` (signe compris, exposant à 1 sur ses 11 bits) représente NaN ou ±∞ ; il est refusé à la lecture.
+- **Décodage** : le décodage restaure exactement le motif de bits. Une chaîne de longueur différente de 16, contenant un caractère hors de `0-9a-f` (y compris une majuscule), ou un champ qui n'est pas une chaîne, est refusé.
+- **Représentation décimale** : la version 1 n'écrit aucun champ décimal. Une représentation décimale lisible pourra être ajoutée ultérieurement ; elle sera purement informative et jamais relue comme valeur autoritaire.
+- **Saisie manuelle** : la règle de saisie est définie en §6.1 (référence normative). Exemple de restauration : le pas de temps `dt` est sauvegardé `"3fa1111111111111"`.
+- **Point ouvert** : les entiers supérieurs à 2^53, comme `seed`, ne sont pas garantis exacts par le lecteur JSON de Godot. Ce point reste à vérifier avant d'imposer une borne sur les entiers.
 
 ### 8.1 Catégories de refus
 
@@ -596,6 +623,9 @@ Toute restauration ou sauvegarde non conforme est **refusée** : `OpResult` en `
 | Champ obligatoire absent | `MISSING_FIELD` | Refus. **Aucune valeur par défaut n'est injectée.** |
 | Type incorrect (ex. texte à la place d'un nombre) | `INVALID_TYPE` | Refus |
 | Quantité ou taux négatif, NaN, ±∞ | `INVALID_VALUE` | Refus, aucune correction |
+| Encodage float64 mal formé : longueur différente de 16, caractère hors de `0-9a-f`, majuscules (§8.3) | `INVALID_VALUE` | Refus |
+| Champ float64 écrit comme nombre JSON, ou encodage qui n'est pas une chaîne (§8.3) | `INVALID_TYPE` | Refus |
+| Encodage représentant NaN ou ±∞ (§8.3) | `INVALID_VALUE` | Refus |
 | Position non finie ou hors volume | `INVALID_VALUE` | Refus |
 | `substance_id` présent mais inconnu du registre sauvegardé | `UNKNOWN_SUBSTANCE` | Refus, identifiant signalé |
 | `cell_id` hors de [0, N−1], ou nombre de cellules ≠ N | `INVALID_CELL` | Refus |
@@ -621,6 +651,8 @@ Toute restauration ou sauvegarde non conforme est **refusée** : `OpResult` en `
 8. Invariants d'état : chaque stock fini et ≥ 0 (`verify_invariants`).
 9. Si toutes les étapes réussissent, l'état est construit. Sinon : refus.
 
+**Décodage float64 (§8.3)** : appliqué à chaque champ float64 avant les contrôles qui utilisent sa valeur (étapes 4 à 8). Un encodage invalide est refusé avec la catégorie de §8.1 ; aucune valeur par défaut n'est injectée.
+
 **Sauvegarde (`to_json`)** : les contrôles 3 à 8 sont appliqués à l'état avant écriture. Un état invalide n'est jamais sérialisé.
 
 **Précision des flottants** : le sérialiseur doit conserver la précision nécessaire à la restauration (05 §9). Cette propriété doit être vérifiée par test, non supposée.
@@ -632,12 +664,17 @@ Toute restauration ou sauvegarde non conforme est **refusée** : `OpResult` en `
 | **Stratégie RNG** (Option 1 : générateurs avec état courants / Option 2 : génération déterministe par événement) | **Résolue : Option 2** (génération déterministe par événement) | Pas de champ `rng_state` dans `SimulationState` ; reproductibilité via graine et identifiants d'événements. |
 | **Niveau de détail de la grille spatiale** (grille 3D régulière vs zone = position exacte sans partage) | **Résolue : grille 3D régulière confirmée** | Confirme la présence et la structure du champ `environment.cells`. |
 | **Seuils de tolérance numériques** (par domaine UQS, UE, direction) | Politique à documenter à l'implémentation | Définit les ε valeurs utilisées pour la comparaison de norms, tests de quasi‑zéro, etc. |
-| **Cartographie des IDs RNG par organism/cycle** | **Résolue** : identifiant `seed + organism.id + cycle + event_type + context_index` | Détermine les identifiants d'événements ; aucune clé dans un état RNG persistant. |
+| **Cartographie des IDs RNG par organism/cycle** | **Résolue** : identifiant en tuplet `(seed, organism.id, cycle, event_type, context_index)` | Détermine les identifiants d'événements ; aucune clé dans un état RNG persistant. |
 | **Versionnement initial du format de sauvegarde** | **Résolue : version 1** | Impact sur la gestion des sauvegardes anciennes ; incrémenté à chaque changement structurel. |
 | **Persistance autonome** (décision humaine A) | **Résolue : Option 1** | Sauvegarde JSON autonome ; aucune ressource externe requise pour restaurer (§7.2, §8). |
 | **Gestion des erreurs** (décision humaine B) | **Résolue** | Abandon complet du cycle ; aucun mode dégradé (§6.3, 03 §1.1). |
 | **Restauration forcée** (décision humaine C) | **Résolue : supprimée en M1** | Sauvegarde invalide, incomplète ou incompatible refusée (§8.1). |
 | **Indexation des cellules** (décision humaine D) | **Résolue** | `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (§5.5). |
+| **Périmètre de l'encodage exact (arbitrage A1)** | **Arbitré lors de la synchronisation M1** | Tout `float` autoritaire est encodé en hexadécimal float64 (§8.3). |
+| **Format hexadécimal canonique (arbitrage A2)** | **Arbitré lors de la synchronisation M1** | 16 caractères minuscules, chiffre le plus significatif en premier, signe de zéro préservé, NaN et ±∞ refusés (§8.3). |
+| **Origine de la grille (arbitrage A3)** | **Arbitré lors de la synchronisation M1** | `grid_origin == world_min`, égalité stricte, sans tolérance (§4, §5.6). |
+| **Contrat numérique D1 à D5 et règle des 15 chiffres** | **Validés, non implémentés** | Positions et géométrie en float64 (§5.6) ; couverture stricte (D4) ; entrées décimales (§6.1). |
+| **Conversion RNG et transcendantes (arbitrages A4 et A5)** | **Arbitrés lors de la synchronisation M1 ; détails ouverts** | Voir 01 §12.5. |
 
 Les décisions restantes (tolérances numériques) n'empêchent pas la définition actuelle du modèle de données ; elles seront finalisées avant l'implémentation M1 proprement dite.
 
@@ -648,7 +685,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 - **Interface rendu / simulation** : les structures de données proposées sont totalement dissociées des `Node` Godot. Un système de visualisation pourra lire les `Organism` et `AquaticEnvironment` pures et créer des instances de `MeshInstance` ou de `Sprite` en fonction des valeurs `reserves` (taille sphère), `direction` (orientation), etc.
 - **Interface IA / observation** : le modèle `SimulationState` complet, sérialisable en JSON, peut être sérialisé pour alimenter des modèles locaux (Ollama) de manière asynchrone, sans impacter la boucle de simulation déterministe.
 - **Interface de chargement / sauvegarde** : l'utilisateur voit un fichier JSON autonome (décision humaine A) ; la sérialisation est encapsulée dans `SaveService` et le parseur JSON du moteur.
-- **Extensions futures (M2‑M5)** : l'ajout de génome, mutations, ou base de données externe pourra se faire en prolongeant les classes existantes (ex. `Organism` peut acquérir un champ `genome: Array[int]`) sans casser la sérialité JSON tant que `save_format_version` est incrémenté. La sauvegarde autonome (configuration statique et état dynamique dans un seul JSON versionné) garantit une évolutivité limitée aux changements apportés.
+- **Extensions futures (M2‑M5)** : l'ajout de génome, mutations, ou base de données externe pourra se faire en prolongeant les classes existantes (ex. `Organism` peut acquérir un champ `genome: Array[int]`) sans casser la sérialisation JSON tant que `save_format_version` est incrémenté. La sauvegarde autonome (configuration statique et état dynamique dans un seul JSON versionné) garantit une évolutivité limitée aux changements apportés.
 
 ---
 
@@ -669,7 +706,7 @@ Cette section consigne les décisions ouvertes de §9, arbitrées pour le lancem
 ### Décision 1 — Stratégie RNG : **Option 2** (génération déterministe par événement, sans état supplémentaire)
 
 - **Option 1** (générateurs avec état courant, sauvegardés dans `rng_state`) a été écartée : elle introduit la complexité de la sérialisation d'état (moteur de PRNG, format, restauration exacte) pour un besoin M1 encore limité (renouvellement de direction uniquement).
-- **Option 2** (génération déterministe par événement, identifiant `seed + org.id + cycle + type événement + contexte`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.
+- **Option 2** (génération déterministe par événement, identifiant en tuplet `(seed, org.id, cycle, type événement, contexte)`) est retenue : reproductibilité garantie par la sérialisation des identifiants des événements, pas par la restauration d'état.
 - Conséquence : `SimulationState` ne contient plus de champ `rng_state` ; seuls les identifiants d'événements aléatoires sont persistés si nécessaire.
 
 ### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
@@ -679,11 +716,11 @@ Cette section consigne les décisions ouvertes de §9, arbitrées pour le lancem
 ### Décision 3 — Tolérances numériques : politique par domaine, valeurs non fixées
 
 - Le document maintient la politique de tolérances par domaine (§9.3 du design organismique, §9.3 de ce document) sans fixer de valeurs arbitraires.
-- Les valeurs de référence pour l'implémentation (ex. : seuil de neutralisation UQS ≈ 0, seuil de normalité direction ε_dir ≈ 1e-3) seront documentées dans la spécification d'implémentation et couvertes par les tests (cas proches des seuils).
+- Aucune valeur de tolérance n'est fixée dans ce document : ni le seuil de neutralisation UQS, ni le seuil de normalité des directions `ε_dir`. Ces valeurs seront documentées dans la spécification d'implémentation et couvertes par les tests (cas proches des seuils). Toute valeur proposée ultérieurement sera présentée comme une proposition à valider.
 
 ### Décision 4 — Cartographie des IDs RNG : confirmée par identifiant d'événement
 
-- Identifiant d'événement aléatoire : `seed + organism.id + cycle (numéro absolu) + type d'événement + indice/contexte le cas échéant` (§12.1 du design organismique). Ce mapping est confirmé et applicable aux deux options de RNG.
+- Identifiant d'événement aléatoire : tuplet `(seed, organism.id, cycle (numéro absolu), type d'événement, indice/contexte le cas échéant)` (01 §12.1). La notation « + » n'est pas une somme arithmétique. Ce mapping est confirmé et applicable aux deux options de RNG.
 
 ### Décision 5 — Versionnement initial du format de sauvegarde : **1**
 

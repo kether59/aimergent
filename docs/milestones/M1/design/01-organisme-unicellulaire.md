@@ -1,8 +1,9 @@
 # AIMERGENT — M1 Conception 01 : Modèle de l'organisme unicellulaire
 
-**Status** : VALIDÉ
+**Status** : VALIDÉ (historique : validation de V2.5.2 du 2026-12-23). Ce statut ne vaut pas validation de la synchronisation float64 ; voir la ligne suivante.
 **Date** : 2026-12-23
 **Version** : V2.5.2 (clarifications post-validation : contrôle ΔG conditionnel, politique de tolérances centralisée, formulation niveau 3 / S-01)
+**Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
 **Sujet** : Substances, réactions métaboliques, énergie, environnement, cycle de simulation
 **Reference** : `docs/adr/0001-architecture-m0.md` (statut ACCEPTED)
 
@@ -63,7 +64,7 @@ Modéliser un organisme unicellulaire primitif évoluant dans un environnement a
 ### 1.3 Contraintes M0 respectées
 
 - Godot 4.x, GDScript 4.x typé.
-- Simulation à fréquence fixe de 30 Hz (Δt = 1/30 s), indépendante du rendu.
+- Simulation à fréquence fixe de 30 Hz (Δt = 1.0 / 30.0 s, expression conforme à §9.0), indépendante du rendu.
 - Données biologiques indépendantes des Nodes ; aucun Node par organisme.
 - Aucune bibliothèque externe imposée ; aucune optimisation prématurée.
 - Déterminisme : **objectif architectural** de reproductibilité sur une même configuration (graine, ordre, version). Les **exigences** sont spécifiées (§12) ; la **démonstration** (implémentation + tests, notamment T-15) dépend du choix de stratégie RNG, désormais arbitrée en faveur de l'Option 2. La reproductibilité n'est **pas déclarée démontrée** tant que la stratégie n'est pas implémentée et testée.
@@ -114,8 +115,8 @@ Structure de données conceptuelle. L'implémentation GDScript précisera les ty
 | `alive` | bool | — | État : vivant ou mort. | `true` à la création. | Devient `false` au décès ; immuable ensuite. |
 | `cycles_lived` | int | cycles | Nombre de cycles biologiques vécus (y compris le cycle au terme duquel l'organisme meurt). | `0` à la création. | Incrémenté de 1 à chaque cycle pour les organismes vivants au début du cycle. |
 | **position et mouvement** | | | | | |
-| `position` | Vector3 | m | Position dans le volume aquatique. | **Création** : (1) chaque composante doit être une valeur numérique **finie** (`NaN`, `+∞`, `-∞` rejetés) ; (2) **après** validation de finitude, chaque composante doit appartenir à `[world_min, world_max]`. Toute position initiale qui échoue est **rejetée** — jamais corrigée silencieusement par un clamp à la création. **En cours de simulation** : le clamp aux bornes du monde s'applique uniquement aux positions tentatives de déplacement (§10.3). | Évolue par déplacement à chaque cycle. |
-| `direction` | Vector3 (unitaire) | — | Direction du mouvement actuelle. | Selon l'origine : configuration (Cas A) ou RNG (Cas B) — voir §10.2. Toujours normalisée avant utilisation effective. | Renouvelée à expiration du compteur de persistance selon §10.2. |
+| `position` | `Vec3d` (float64, §9.0) | m | Position dans le volume aquatique. | **Création** : (1) chaque composante doit être une valeur numérique **finie** (`NaN`, `+∞`, `-∞` rejetés) ; (2) **après** validation de finitude, chaque composante doit appartenir à `[world_min, world_max]`. Toute position initiale qui échoue est **rejetée** — jamais corrigée silencieusement par un clamp à la création. **En cours de simulation** : le clamp aux bornes du monde s'applique uniquement aux positions tentatives de déplacement (§10.3). | Évolue par déplacement à chaque cycle. |
+| `direction` | `Vec3d` (float64, unitaire, §9.0) | — | Direction du mouvement actuelle. | Selon l'origine : configuration (Cas A) ou RNG (Cas B) — voir §10.2. Toujours normalisée avant utilisation effective. | Renouvelée à expiration du compteur de persistance selon §10.2. |
 | `direction_cycles_remaining` | int | cycles | Cycles restants avant renouvellement de direction. | `direction_persistence_cycles` à la création. | Décrémenté chaque cycle ; remis à `direction_persistence_cycles` à chaque renouvellement. |
 | **réserves énergétiques** | | | | | |
 | `reserves` | float | unités énergie (UE) | Énergie stockée disponible. | Initialisé à `reserves_initiales` (voir §15.1). | Δréserves = E_récupérée − E_dépensée, bornée dans [0, reserves_max]. |
@@ -454,27 +455,42 @@ Les anciens tests « oxygène suffisant », « asphyxie » et « récupération 
 
 ## 9. Environnement et gestion des ressources
 
+### 9.0 Représentation numérique (contrat M1)
+
+Ce paragraphe définit les règles numériques communes à tout le document. Il porte les décisions D1 à D5 et les arbitrages A1 à A5 de la synchronisation M1. Il ne modifie aucune formule biologique.
+
+- **Type numérique** : `float` désigne un nombre float64 (IEEE 754 binary64). Toute grandeur `float` de ce document est float64.
+- **Structure vectorielle** : positions, directions, `world_min`, `world_max` et `grid_origin` sont représentées par une structure dédiée `Vec3d` (composantes `x`, `y`, `z` de type `float`). « `Vec3d` » est un nom de travail. Le type `Vector3` de Godot (float32) **n'est pas** la représentation de référence. Les entiers (`grid_dims`) restent en `Vector3i`.
+- **Opérations** : produit scalaire, distance, normalisation et clamp composante par composante doivent être réimplémentés sur `Vec3d` en float64, avec tests. Ils n'utilisent pas `Vector3`. Cette exigence n'est pas encore satisfaite par le code.
+- **Opérations autorisées** : arithmétique IEEE 754 (`+ − × ÷`), comparaisons, `floor`, `clamp`, racine carrée (`sqrt`). Les fonctions transcendantes (`sin`, `cos`, `exp`, `log`) ne sont pas utilisées pour la génération de directions déterministes en M1 (A5).
+- **Frontières avec Godot** : toute conversion vers `Vector3` ou un autre type natif (rendu, API de physique, `Transform3D`, export) est explicite, localisée à la frontière d'intégration et à sens unique, depuis la valeur de référence float64. Elle ne remplace jamais la valeur de référence. Une valeur relue depuis un type natif n'est pas une source de vérité.
+- **Couverture géométrique (D4)** : la comparaison de couverture porte sur les valeurs float64 effectivement représentées après conversion des paramètres de configuration. Aucune tolérance géométrique implicite n'est appliquée. Les tolérances des autres domaines (§9.3, §10) restent distinctes.
+- **Entrées décimales** : la règle normative est définie en 02 §6.1 et n'est pas redéfinie ici (15 chiffres significatifs maximum pour une saisie décimale directe ; expressions de littéraux conformes et résultats de calcul float64 autorisés ; restauration exacte en hexadécimal, 02 §8.3). Exemple non normatif : le pas de temps par défaut s'écrit `1.0 / 30.0` s ; sa valeur float64 de référence n'est pas modifiée.
+- **Persistance** : les valeurs float64 autoritaires sont persistées en hexadécimal binary64 (02 §8.3). Une représentation décimale n'est jamais autoritaire.
+- **Reproductibilité** : IEEE 754 spécifie les opérations arithmétiques de base et `sqrt` avec arrondi correct. Cette spécification ne suffit pas, à elle seule, à démontrer des résultats identiques d'une plateforme à l'autre : la contraction FMA (fusion `a × b + c`) et la compilation peuvent modifier les résultats, et ce point est **à vérifier**. Les fonctions transcendantes ne sont pas utilisées pour les directions (A5). Aucune reproductibilité multiplateforme n'est garantie à ce stade.
+- **Statut** : contrat cible, documentaire. Il n'est pas implémenté. Le code actuel (Implémentation 03, `Vector3` float32) n'est pas encore migré.
+
 ### 9.1 Modèle environnemental minimal
 
 L'environnement fournit, dans chaque **cellule discrète** de l'espace aquatique, un ensemble de quantités disponibles par substance : `get_local_substance(cellule, substance_id) -> quantité_disponible`.
 
 **Modèle spatial retenu pour M1 : grille discrète régulière** (confirmé).
 
-- L'espace aquatique est un **pavé droit borné** de dimensions finies, défini par `world_min` (Vector3) et `world_max` (Vector3), avec `world_min < world_max` composante par composante. Toutes les coordonnées sont finies (non NaN, non ±∞).
+- L'espace aquatique est un **pavé droit borné** de dimensions finies, défini par `world_min` et `world_max` (`Vec3d`, float64, §9.0), avec `world_min < world_max` composante par composante. Toutes les coordonnées sont finies (non NaN, non ±∞).
 - Ce volume est subdivisé en une grille 3D régulière de cellules cubiques.
 - Paramètres de la grille :
-  - `grid_origin` (Vector3) : coin d'origine de la grille. **Contrainte** : `grid_origin ≤ world_min` composante par composante. **Convention M1 recommandée** : `grid_origin = world_min` (supprime un degré de liberté inutile tant qu'aucune raison de décalage n'existe).
+  - `grid_origin` (`Vec3d`) : coin d'origine de la grille. **Contrainte M1 (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance géométrique implicite. La relation `grid_origin ≤ world_min` n'est plus admise.
   - `cell_size` (float, `> 0`, fini) : taille de côté en mètres ;
   - `grid_dims` (Vector3i) : nombre de cellules par axe (`≥ 1` par composante), tel que `grid_origin + grid_dims * cell_size ≥ world_max` composante par composante (couverture supérieure garantie).
 - **Contrôles de validité de configuration (environnement)** :
   - `world_min`, `world_max`, `grid_origin`, `cell_size` finis et non NaN ;
   - `world_min < world_max` composante par composante ;
-  - `grid_origin ≤ world_min` composante par composante ;
+  - `grid_origin == world_min` (égalité stricte, trois composantes float64) ;
   - `cell_size > 0` ;
   - `grid_dims ≥ 1` par axe ;
-  - `grid_origin + grid_dims * cell_size ≥ world_max` composante par composante ;
+  - `grid_origin + grid_dims * cell_size ≥ world_max` composante par composante, comparaison stricte sur les valeurs float64 représentées, sans epsilon (D4) ;
   - **Débordements intermédiaires** : les résultats de `grid_dims * cell_size` et de `grid_origin + grid_dims * cell_size` doivent rester **finis** sur chaque composante. Toute opération produisant `NaN` ou ±∞ entraîne le **rejet** de la configuration de l'environnement **avant** le début de la simulation.
-- Chaque position `p` (Vector3) **valide** (après clamp aux bornes du monde, §10.3) appartient à une cellule d'indice :
+- Chaque position `p` (`Vec3d`, float64) **valide** (après clamp aux bornes du monde, §10.3) appartient à une cellule d'indice :
   ```
   cell_index(p) = clamp( floor((p − grid_origin) / cell_size) , 0, grid_dims − 1 )
   ```
@@ -501,7 +517,7 @@ L'environnement fournit, dans chaque **cellule discrète** de l'espace aquatique
   - elle ne doit **jamais** être corrigée silencieusement (ni clamp à zéro, ni autre valeur de substitution) ;
   - les erreurs d'arrondi **ne justifient pas** la disparition d'une quantité négative par correction automatique ;
   - la politique de tolérance numérique (§9.3) **ne remplace jamais** la validation des invariants.
-- La position d'un organisme reste une coordonnée continue (Vector3) ; seul l'accès aux substances est discretisé via la cellule contenant la position de début de cycle.
+- La position d'un organisme reste une coordonnée continue (`Vec3d`, float64) ; seul l'accès aux substances est discretisé via la cellule contenant la position de début de cycle.
 - Deux organismes dans la même cellule partagent exactement le même stock de substances. Deux organismes dans des cellules différentes n'y accèdent pas directement (pas de diffusion, pas de gradient, pas de chimiotaxie en M1).
 - Les quantités consommées sont retirées de la cellule de la position de début de cycle ; les produits y sont ajoutés mais marqués indisponibles pour le cycle en cours (disponibles au cycle suivant, §9.4).
 
@@ -636,7 +652,7 @@ Les produits générés sont ajoutés à la zone locale et deviennent disponible
 
 | Paramètre | Type | Unité | Signification |
 |-----------|------|-------|---------------|
-| `direction` | Vector3 (unitaire) | — | Direction actuelle (selon la stratégie RNG retenue). |
+| `direction` | `Vec3d` (float64, unitaire, §9.0) | — | Direction actuelle (selon la stratégie RNG retenue). |
 | `movement_speed` | float | m/s | Vitesse de déplacement de base (`≥ 0`). |
 | `movement_cost` | float | UE / m | Coût énergétique par mètre parcouru (`≥ 0`). |
 | `direction_persistence_cycles` | int | cycles | Durée de persistance d'une direction (`≥ 1`). |
@@ -665,6 +681,8 @@ Les produits générés sont ajoutés à la zone locale et deviennent disponible
 - **Important** : cette section ne choisit **aucune** stratégie RNG et ne définit **aucune** méthode mathématique de génération aléatoire définitive.
 
 ### 10.3 Déplacement par cycle (ordre conservé de la V2.3)
+
+Toutes les opérations de ce paragraphe sont effectuées en float64 sur `Vec3d` (§9.0).
 
 1. Lire `direction`.
 2. `distance_proposée = movement_speed × Δt`.
@@ -695,7 +713,7 @@ Mouvement actif uniquement ; pas de courants, pas de chimiotaxie, pas de gradien
 
 **Règle fondamentale de simultanéité** : pour chaque cycle, les demandes de tous les organismes vivants et de toutes leurs réactions sont calculées à partir du même état initial des ressources locales. L'allocation est ensuite résolue globalement pour chaque cellule. Les consommations et productions ne sont appliquées qu'après la résolution complète de cette allocation. Aucun organisme ne peut consommer ses ressources avant que les demandes concurrentes du cycle aient été prises en compte.
 
-Pour chaque cycle (Δt = 1/30 s), organismes vivants triés par ID croissant :
+Pour chaque cycle (Δt = 1.0 / 30.0 s), organismes vivants triés par ID croissant :
 
 1. **Lecture globale de l'état initial** de tous les organismes vivants.
 2. **Lecture globale de l'environnement** à la position de début de cycle (la cellule de début de cycle détermine les ressources utilisées pour les réactions de ce cycle, même si l'organisme se déplace ensuite).
@@ -728,9 +746,7 @@ La stratégie retenue est **Option 2** : génération déterministe par événem
 4. le **type d'événement** (ex. : renouvellement de direction) ;
 5. un **indice ou contexte** lorsque plusieurs événements du même type peuvent survenir pour le même organisme dans le même cycle.
 
-L'identifiant est défini comme `seed + organism.id + cycle + event_type + context_index`. Un identifiant réduit à `graine + organism.id` est insuffisant.
-
-### 12.2 Restauration de l'état RNG
+L'identifiant est le **tuplet** `(seed, organism.id, cycle, event_type, context_index)`. La notation « + » de la version précédente désignait une juxtaposition de champs, non une somme arithmétique : une somme de ces entiers peut produire la même valeur pour deux événements différents. Un identifiant réduit à `(seed, organism.id)` est insuffisant.
 
 ### 12.2 Restauration de l'état RNG
 
@@ -758,6 +774,19 @@ La stratégie retenue (Option 2, cf §12.1) devra satisfaire :
 - mêmes événements et mêmes tirages aléatoires ;
 - mêmes résultats après sauvegarde puis restauration (lorsqu'applicable) ;
 - tests spécifiques pour les organismes effectuant plusieurs tirages pendant un même cycle.
+
+### 12.5 Conversion RNG vers float64 et tirage de direction (arbitrages A4 et A5)
+
+- **Conversion** : un entier non signé `n` de 53 bits, avec `0 ≤ n < 2^53`, est converti en `u = n × 2^-53`. Le résultat appartient à `[0, 1)` et est représentable exactement en float64.
+- **Transcendantes** : le tirage des directions déterministes en M1 n'utilise ni `sin`, ni `cos`, ni `exp`. Seules les opérations arithmétiques IEEE 754 et la racine carrée sont autorisées.
+- **Méthode envisagée** : une méthode de type Marsaglia (tirage dans un carré, rejet hors du disque ou de la boule, puis normalisation) est privilégiée. Elle n'est **pas** spécifiée en détail dans ce document.
+- **Points ouverts**, à spécifier avant toute implémentation :
+  1. sélection des bits de `n` à partir de l'identifiant d'événement (§12.1) ;
+  2. ordre des tirages successifs et attribution aux composantes ;
+  3. règle de rejet, avec un nombre maximal de tirages et un comportement explicite à ce maximum : erreur, sans direction de remplacement (§10.2, Cas B) ;
+  4. normalisation `d ← d / sqrt(d·d)`, avec rejet du vecteur nul ou non fini (`RNG_INVALID`) ;
+  5. fonction de dérivation de l'identifiant vers `n` (§12.1 ; 03 §10). L'identifiant est un tuplet (§12.1), et sa sérialisation vers les entrées du générateur reste à spécifier sans collision entre champs.
+- **Reproductibilité** : la conformité de cette méthode dépend de la vérification de la contraction FMA et du comportement de `sqrt` sur les plateformes visées. Aucune reproductibilité multiplateforme n'est garantie à ce stade.
 
 **Ne pas déclarer la reproductibilité démontrée** tant que la stratégie n'est pas implémentée et testée.
 
@@ -807,7 +836,7 @@ Les tests ci-dessous sont dérivés des fonctionnalités M1 explicitement spéci
   - les **écarts numériques d'opération** (s'il y en a) sont suivis séparément de l'état « neutralisé » ; leur somme sur plusieurs opérations reste compatible avec les tolérances documentées ;
   - valeur **négative** (arrondi) → rejet ou signalement, jamais conversion silencieuse en zéro.
   La neutralisation n'équivaut pas à une disparition physique de matière. Si la même politique s'applique aux réserves ou flux énergétiques, les mêmes contrôles d'écarts s'appliquent côté énergie.
-- **T-15** : Reproductibilité avec restauration RNG — **non exécutable tant que la stratégie RNG n'est pas implémentée et testée** ; ne démontre pas la reproductibilité à ce stade. S'applique pleinement si une stratégie avec état (Option 1) est retenue ; avec Option 2, T-15 vérifie que les mêmes identifiants d'événements (seed + organism.id + cycle + type + contexte) produisent les mêmes résultats.
+- **T-15** : Reproductibilité avec restauration RNG — **non exécutable tant que la stratégie RNG n'est pas implémentée et testée** ; ne démontre pas la reproductibilité à ce stade. S'applique pleinement si une stratégie avec état (Option 1) est retenue ; avec Option 2, T-15 vérifie que les mêmes identifiants d'événements (tuplet `(seed, organism.id, cycle, type, contexte)`) produisent les mêmes résultats.
 - **T-16 — Bornes du monde et initialisation** :
   - **Position initiale (création)** — ordre de contrôle : (1) finitude de **chaque** composante (`NaN`, `+∞`, `-∞` rejetés) ; (2) appartenance à `[world_min, world_max]` composante par composante. Rejet explicite si l'une des étapes échoue (jamais de clamp silencieux). Une position initiale valide (finie, dans le volume) est acceptée.
   - **Position en cours de simulation** : une position tentative hors volume est **clampée** (§10.3) ; `cell_index` de la position clampée appartient toujours à `[0, grid_dims−1]`.
@@ -835,7 +864,7 @@ Les tests ci-dessous sont dérivés des fonctionnalités M1 explicitement spéci
   - toute valeur numérique non finie, `NaN` ou infinie → rejet ;
   - une liste `conditions` non vide est rejetée.
 - **T-18 — Cohérence de configuration de l'environnement** : vérifie les contraintes géométriques et numériques (§9.1, §15.3) :
-  - `world_min < world_max`, `grid_origin ≤ world_min`, `cell_size > 0`, `grid_dims ≥ 1` ;
+  - `world_min < world_max`, `grid_origin == world_min` (égalité stricte), `cell_size > 0`, `grid_dims ≥ 1` ;
   - couverture `grid_origin + grid_dims · cell_size ≥ world_max` ;
   - toutes les coordonnées et quantités finies, non NaN ;
   - quantités initiales `≥ 0` ;
@@ -890,7 +919,7 @@ S-01 couvre les niveaux **1 à 3** de §13.2 (validation stœchiométrique de la
 
 | Paramètre | Type | Unité | Contrainte de validité | Valeur initiale | Statut |
 |-----------|------|-------|------------------------|-----------------|--------|
-| `Δt` | float | s | `> 0`, fini | 1/30 s | Contrainte M0 |
+| `Δt` | float | s | `> 0`, fini | `1.0 / 30.0` s (expression conforme, §9.0) | Contrainte M0 |
 | `direction_persistence_cycles` | int | cycles | `≥ 1` | 30 | Provisoire |
 | `maintenance_cost_per_second` | float | UE/s | `≥ 0`, fini | 0,1 | Provisoire |
 | `movement_speed` | float | m/s | `≥ 0`, fini | — | Provisoire |
@@ -898,8 +927,8 @@ S-01 couvre les niveaux **1 à 3** de §13.2 (validation stœchiométrique de la
 | `reserves_initiales` | float | UE | `> 0`, fini, `≤ reserves_max` | À définir | Provisoire |
 | `reserves_max` | float | UE | `> 0`, fini | 500,0 | Provisoire |
 | `cell_size` | float | m | `> 0`, fini | — | À valider (grille §9.1) |
-| `world_min` | Vector3 | m | — | — | À valider (grille §9.1) |
-| `world_max` | Vector3 | m | `> world_min` composante par composante | — | À valider (grille §9.1) |
+| `world_min` | `Vec3d` (float64) | m | — | — | À valider (grille §9.1) |
+| `world_max` | `Vec3d` (float64) | m | `> world_min` composante par composante | — | À valider (grille §9.1) |
 | `grid_dims` | Vector3i | cellules | `≥ 1` par axe | — | À valider (grille §9.1) |
 
 **Note** : `reserves_initiales` initialise `reserves` à la création de l'organisme. Ce n'est pas un paramètre évolutif ; seul `reserves` évolue ensuite selon le bilan énergétique.
@@ -918,9 +947,9 @@ S-01 couvre les niveaux **1 à 3** de §13.2 (validation stœchiométrique de la
 
 | Paramètre | Type | Unité | Contrainte de validité | Signification | Statut |
 |-----------|------|-------|------------------------|---------------|--------|
-| `world_min` | Vector3 | m | fini, non NaN | Coin minimal du volume aquatique | À valider |
-| `world_max` | Vector3 | m | fini, `> world_min` composante par composante | Coin maximal du volume aquatique | À valider |
-| `grid_origin` | Vector3 | m | fini, `≤ world_min` composante par composante | Origine de la grille (convention M1 : `= world_min`) | À valider |
+| `world_min` | `Vec3d` (float64) | m | fini, non NaN | Coin minimal du volume aquatique | À valider |
+| `world_max` | `Vec3d` (float64) | m | fini, `> world_min` composante par composante | Coin maximal du volume aquatique | À valider |
+| `grid_origin` | `Vec3d` (float64) | m | fini, `== world_min` (égalité stricte) | Origine de la grille (convention M1, arbitrage A3) | À valider |
 | `cell_size` | float | m | `> 0`, fini | Taille de côté d'une cellule | À valider |
 | `grid_dims` | Vector3i | cellules | `≥ 1` par axe ; `grid_origin + grid_dims·cell_size ≥ world_max` | Nombre de cellules par axe | À valider |
 | quantités initiales par cellule | dict `{substance_id: float}` | UQS | `≥ 0`, fini | Stock initial de chaque substance dans chaque cellule | Provisoire |
@@ -1011,7 +1040,7 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 | Séparation simulation / rendu | PASS | §1.3, §3.1 |
 | Stratégie RNG | PASS (spécifié, décision arbitrée Option 2) | §12.1 |
 | Grille spatiale discrète + cohérence bornes/indices | PASS (spécifié ; confirmation confirmée) | §9.1 |
-| `grid_origin ≤ world_min` et contrôles de finitude | PASS | §9.1, §15.3 |
+| `grid_origin == world_min` (égalité stricte) et contrôles de finitude | Spécifié. Implémentation actuelle float32 : migration float64 non réalisée | §9.1, §15.3 |
 | Comportement aux limites du monde défini | PASS | §10.3 |
 | Directions config (Cas A) vs RNG (Cas B) distincts | PASS | §10.2, T-12 |
 | Positions initiales finies et dans le volume (rejet, pas clamp) | PASS | §3.1, T-16 |
@@ -1041,7 +1070,7 @@ Les corrections de la V2.3 sont conservées ; la restauration directe de l'état
 
 ## 19. Clôture de validation — Conception M1
 
-**Statut** : **VALIDÉ** (conception et spécification M1).
+**Statut historique** : **VALIDÉ en V2.5.2** (2026-12-23). Ce statut ne couvre ni la synchronisation float64 du 2026-12-30, ni une réévaluation des critères de §19.3 pour la version synchronisée. Validation humaine de la version synchronisée : en attente.
 
 Cette validation porte sur la **conception et la spécification** du modèle d'organisme unicellulaire M1. Elle **ne constitue pas** :
 - une validation de l'implémentation logicielle (non écrite) ;

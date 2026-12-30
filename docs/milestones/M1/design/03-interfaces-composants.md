@@ -3,6 +3,7 @@
 **Date** : 2026-12-28 (conception initiale : 2026-12-24)
 **Auteur** : OpenCode
 **Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées. La validation finale appartient à l'utilisateur.
+**Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
 **Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5, §8).
 
 ---
@@ -28,7 +29,7 @@ GDScript 4.x n'offre pas de type `Result` générique. Toute opération suscepti
 Catégories : `INVALID_VALUE`, `MISSING_FIELD`, `INVALID_TYPE`, `UNKNOWN_SUBSTANCE`, `INVALID_CELL`, `INVALID_REQUEST`, `NUMERIC_OVERFLOW`, `INVARIANT_VIOLATION`, `RNG_INVALID`, `FORMAT_UNKNOWN`, `FORMAT_INCOMPATIBLE`, `INVALID_CONFIG`.
 
 Règles :
-1. Un `ERROR` n'est **jamais** converti en valeur par défaut (ni `0.0`, ni `null` implicite, ni `Vector3.ZERO`).
+1. Un `ERROR` n'est **jamais** converti en valeur par défaut (ni `0.0`, ni `null` implicite, ni vecteur `Vec3d` nul).
 2. Les fonctions de **calcul** sont pures : elles lisent leurs arguments et ne modifient rien.
 3. Les fonctions de **mutation** (`commit_reactions`, `apply_renewal`, `move`, `apply_balance`) ne modifient que l'état `next` construit par `run_cycle`. Les mutations ne sont jamais réalisées sur `initial`.
 4. Propagation : un appelant qui reçoit `ERROR` le retourne tel quel (`if r.status == ERROR: return r`). Notation de cette spécification : `try(r)` désigne ce motif ; il est à expliciter en GDScript.
@@ -111,14 +112,14 @@ Propriétés garanties :
 - le bilan matière de `commit_reactions` utilise `stock_real`, les consommations et les productions effectives (ξ > 0).
 
 **Écarts d'implémentation (Implémentation 03, à valider)** :
-1. **Nom de classe** : `AquaticEnvironment` au lieu de `Environment` (02 §3.5, 03 §2.C, 05). `Environment` est une classe native de Godot 4 : la déclarer en `class_name` masquerait la classe native. Ce nom doit être repris dans 02 §3.5 et §3.6 (répercuté dans 02 §3.4 à §3.6 par la correction C ; à valider).
-2. **Collections imbriquées** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Même contrainte pour les signatures `commit_reactions` et `compute_productions`, à traiter lors de leur implémentation.
+1. **Nom de classe** : `AquaticEnvironment` au lieu de `Environment`, car `Environment` est une classe native de Godot 4 (02 §3.5). Ce nom est celui de l'implémentation actuelle (`src/data/aquatic_environment.gd`).
+2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
-4. **Débordements** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float 64 bits par composante. `Vector3` étant en float 32 bits, un calcul fait dans `Vector3` détecterait un débordement trop tôt.
+4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
 5. **Non implémentées** : `read_stock` et `commit_reactions`, bloquées par le seuil de tolérance (05 §13, 01 §9.3) et par l'allocation.
-6. **Règle d'origine (correction B)** : `grid_origin` doit être **exactement égal** à `world_min`, composante par composante (convention M1, 05 V2.6.0). Cela précise 01 §9.1, qui autorise `grid_origin ≤ world_min` ; 01 n'a pas été modifié et reste à aligner. Comparaison float exacte, sans tolérance.
+6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
-8. **Caractérisation des bornes flottantes (mission finale #03)** : la couverture est comparée en float 64 bits à la composante stockée de `world_max` (float 32 bits), sans tolérance. Exemple : `world_max.x = 0.3` n'est pas couvert par `3 × 0.1`. Ceci décrit le **comportement de l'implémentation actuelle**, et non une règle de conception validée. La question reste ouverte : voir M1_In_Progress, point 15, pour les quatre approches à arbitrer.
+8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
 9. **Paramètres nuls typés** : refusés par le moteur Godot 4.8 avant l'appel, sans `OpResult` (M1_In_Progress, point 16). Décision requise pour un contrat non typé.
 
 ### D. MetabolismEngine
@@ -149,7 +150,7 @@ Propriétés garanties :
 | **Dépendances interdites** | Écrire dans les stocks ; calculer productions ou énergie ; utiliser un identifiant comme priorité ; calculer ξ_max. |
 | **Opérations** | `resolve_concurrent` (§6). |
 | **Effets de bord** | Aucun. La fonction est pure. |
-| **Erreurs possibles** | `INVALID_REQUEST` (aucun réactif, réactif dupliqué, coefficient ≤ 0, `cell_id` hors plage, `xi_max` négatif ou non fini) ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (`C_total > Q` au-delà de la tolérance documentée). En cas d'erreur, rien n'est écrit. |
+| **Erreurs possibles** | `INVALID_REQUEST` (aucun réactif, réactif dupliqué, coefficient ≤ 0, `cell_id` hors plage, `xi_max` négatif ou non fini) ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (`C_total > Q` au-delà de la tolérance à fixer, §10, point 1). En cas d'erreur, rien n'est écrit. |
 | **Invariants garantis** | Une seule valeur `xi_effective` par réaction, identique pour tous ses réactifs ; `0 ≤ xi_effective ≤ xi_max` ; `Σ C(r,s) ≤ Q(s)` pour chaque `(cell_id, s)`. |
 
 **Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, et `required_quantity(r,s) = xi_max(r) × a(r,s)`.
@@ -185,7 +186,7 @@ En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`
 | **Erreurs possibles** | `INVALID_VALUE` (direction non finie, nulle ou non unitaire ; position non finie ou hors volume à l'entrée) ; `INVALID_CONFIG` (`movement_speed` ou `dt` négatif ou non fini). |
 | **Invariants garantis** | `position` reste dans `[world_min, world_max]` (clamp de la **position tentative**, 01 §10.3) ; `distance_réelle = ‖position_finale − position_initiale‖`. |
 
-**Étapes** (01 §10.3) : `distance_proposée = movement_speed × dt` ; `position_tentative = position + direction × distance_proposée` ; `position_finale = clamp(position_tentative, world_min, world_max)` ; `distance_réelle = ‖position_finale − position_initiale‖` ; `position = position_finale`. La direction n'est pas réfléchie.
+**Étapes** (01 §10.3) : `distance_proposée = movement_speed × dt` ; `position_tentative = position + direction × distance_proposée` ; `position_finale = clamp(position_tentative, world_min, world_max)` ; `distance_réelle = ‖position_finale − position_initiale‖` ; `position = position_finale`. La direction n'est pas réfléchie. Toutes les opérations sont effectuées en float64 sur `Vec3d` (01 §9.0) ; aucune conversion vers `Vector3` n'intervient dans ce composant.
 
 ### G. EnergySystem
 
@@ -223,13 +224,13 @@ En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`
 |---|---|
 | **Responsabilité** | Produire les nouvelles directions lors d'un renouvellement, selon la stratégie Option 2 (aucun état persistant). |
 | **Données reçues** | `seed: int` (`SimulationConfig.seed`), `organism_id: int`, `cycle: int` (cycle absolu), `context_index: int`. |
-| **Données retournées** | `OpResult` contenant un `Vector3` unitaire. |
+| **Données retournées** | `OpResult` contenant un `Vec3d` unitaire (float64, 01 §9.0). |
 | **Dépendances autorisées** | Aucune autre structure. |
 | **Dépendances interdites** | Conserver un état entre deux tirages (`rng_state`) ; choisir une autre stratégie. |
 | **Opérations** | `draw_direction` (§6). |
 | **Effets de bord** | Aucun. |
 | **Erreurs possibles** | `RNG_INVALID` : vecteur brut nul ou non fini. Aucune direction de remplacement (01 §10.2, Cas B). |
-| **Invariants garantis** | Identifiant d'événement : `seed + organism_id + cycle + "direction_renewal" + context_index` (01 §12.1) ; mêmes entrées, même direction. |
+| **Invariants garantis** | Identifiant d'événement : tuplet `(seed, organism_id, cycle, "direction_renewal", context_index)` (01 §12.1) ; mêmes entrées, même direction. |
 
 La fonction de dérivation (par exemple une fonction de hachage de l'identifiant d'événement) n'est pas fixée ici : 01 §12 la renvoie à l'implémentation et à ses tests.
 
@@ -243,6 +244,7 @@ La fonction de dérivation (par exemple une fonction de hachage de l'identifiant
 | **Dépendances autorisées** | `SimulationState`, `SubstanceRegistry`, `ReactionValidator`, `EnvironmentGrid` (`verify_invariants`). |
 | **Dépendances interdites** | Logique biologique ; valeurs par défaut pour les champs manquants. |
 | **Opérations** | `to_json`, `from_json` (§6). |
+| **Encodage** | Les `float` autoritaires sont encodés en hexadécimal float64 (02 §8.3). La saisie décimale suit la règle normative de 02 §6.1 (référence unique). `to_json` et `from_json` appliquent cet encodage et refusent les encodages invalides (02 §8.1). Les chaînes JSON ne sont jamais relues comme valeurs décimales autoritaires. |
 | **Effets de bord** | Aucun sur l'état en mémoire. |
 | **Erreurs possibles** | `FORMAT_UNKNOWN`, `FORMAT_INCOMPATIBLE`, `MISSING_FIELD`, `INVALID_TYPE`, `UNKNOWN_SUBSTANCE`, `INVALID_CELL`, `INVALID_VALUE`, `INVALID_CONFIG`, `INVARIANT_VIOLATION` (02 §8.1). |
 | **Invariants garantis** | Aucun état restauré sans passer tous les contrôles ; un état invalide n'est jamais sérialisé ; aucun `rng_state` ; aucune restauration forcée. |
@@ -297,7 +299,7 @@ func run_cycle(initial: SimulationState) -> OpResult:
     var result: AllocationResult = try(allocator.resolve_concurrent(requests, initial.environment.cells))
 
     # Phase 4 — Consommations et productions : une écriture par cellule, dans next
-    var produced: Dictionary[int, Dictionary[int, float]] = try(metabolism.compute_productions(result, cfg_reactions_by_id))
+    var produced: Dictionary = try(metabolism.compute_productions(result, cfg_reactions_by_id))   # imbriqué non typé (§2.C, note 2)
     try(EnvironmentGrid.commit_reactions(next.environment.cells, result.consumed_by_cell, produced))
 
     # Phase 5 — Renouvellement externe, après les réactions, une fois par cycle
@@ -332,7 +334,7 @@ func run_cycle(initial: SimulationState) -> OpResult:
 
         # Phase 13 — Renouvellement de direction si le compteur est épuisé
         if org.alive and org.direction_cycles_remaining <= 0:
-            var direction: Vector3 = try(RandomService.draw_direction(cfg.seed, org.id, cycle, 0))
+            var direction: Vec3d = try(RandomService.draw_direction(cfg.seed, org.id, cycle, 0))
             org.direction = direction
             org.direction_cycles_remaining = cfg.direction_persistence_cycles
 
@@ -380,7 +382,7 @@ func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegist
 
 # EnvironmentGrid (fonctions statiques)
 static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
-static func cell_for_position(p: Vector3, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
+static func cell_for_position(p: Vec3d, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
 static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ : seuil non fixé
 static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
@@ -390,7 +392,7 @@ static func verify_invariants(cells: Array[Cell]) -> OpResult                   
 func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> OpResult                              # value : float
 func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> OpResult   # value : ReactionRequest
 func build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Array[ReactionRequest]
-func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary[int, Dictionary[int, float]]
+func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary imbriqué non typé cell_id → substance_id → float (§2.C, note 2)
 func total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : float
 func energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> OpResult   # value : float
 
@@ -406,7 +408,7 @@ static func displacement_cost(cfg: SimulationConfig, distance_m: float) -> OpRes
 static func apply_balance(organism: Organism, reserves_debut: float, gain: float, depense: float, reserves_max: float) -> OpResult   # OK_EMPTY
 
 # RandomService (fonction statique)
-static func draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> OpResult   # value : Vector3 unitaire
+static func draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> OpResult   # value : Vec3d unitaire (float64)
 
 # SimulationEngine
 func run_cycle(initial: SimulationState) -> OpResult                                         # value : SimulationState
@@ -422,7 +424,7 @@ static func from_json(json: String) -> OpResult                                 
 
 ## 7. Décisions résolues (rappel)
 
-1. **Stratégie RNG** → Option 2 : génération déterministe par événement, sans état persistant. Identifiant : `seed + organism_id + cycle + event_type + context_index`.
+1. **Stratégie RNG** → Option 2 : génération déterministe par événement, sans état persistant. Identifiant : tuplet `(seed, organism_id, cycle, event_type, context_index)`.
 2. **Grille 3D** → confirmée ; `grid_origin = world_min` ; stocks partagés par les organismes d'une même cellule ; aucun partage entre cellules.
 3. **Seuils de tolérance** → par domaine, centralisés dans `EnvironmentGrid.read_stock` ; valeurs à fixer à l'implémentation (§10).
 4. **Renouvellement** → `renewal_rates[cell_id][substance_id]` en UQS/cycle, appliqué une fois par cycle, sans multiplication par `cycle_duration` (05 §7.3) ; appliqué après les réactions.
@@ -554,6 +556,12 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 9. **Dérivation des directions RNG.** Fonction de dérivation à documenter à l'implémentation (01 §12).
 10. **Mécanisme de propagation.** `OpResult` et `try(r)` sont une convention de spécification. Leur écriture exacte en GDScript (fonctions, helpers) reste à choisir à l'implémentation, et doit rester minimale.
 11. **Catégorie d'erreur d'une référence de réaction inconnue.** 02 §8.1 utilise `INVALID_CONFIG`, catégorie existante. Aucune catégorie dédiée n'a été ajoutée à `ErrorCategory` ; à confirmer.
+12. **Dérivation RNG et tirage de direction (01 §12.5 ; arbitrages A4 et A5).** La conversion `u = n × 2^-53` est définie. Restent ouverts : sélection des bits de `n` à partir de l'identifiant d'événement ; ordre des tirages et attribution aux composantes ; règle de rejet et nombre maximal de tirages ; normalisation et rejet du vecteur nul (`RNG_INVALID`) ; fonction de dérivation de l'identifiant. Aucune de ces règles n'est spécifiée ici.
+13. **FMA et reproductibilité entre plateformes.** La contraction FMA (`a × b + c`) et son effet sur les résultats sont **à vérifier**. Aucune reproductibilité multiplateforme n'est garantie. Les fonctions transcendantes ne sont pas utilisées pour les directions (A5) ; leur usage éventuel ailleurs aura son propre contrat.
+14. **Frontières Godot (vérifications nécessaires).** Les conversions `Vec3d` → `Vector3` (rendu, API de physique, `Transform3D`, export) sont explicites et à sens unique. Elles ne sont ni implémentées ni vérifiées à ce stade. Elles devront faire l'objet de tests vérifiant que la valeur de référence float64 n'est jamais remplacée.
+15. **Nom du composant de localisation.** La section 2.C décrit le composant `EnvironmentGrid`. Le nom `CellLookupSystem`, employé dans la mission de synchronisation, ne figure dans aucun document ; il n'a pas été introduit. Un arbitrage de nommage reste possible.
+16. **Nom de la structure `Vec3d`.** Nom de travail, à confirmer à l'implémentation.
+17. **Entiers supérieurs à 2^53 (par exemple `seed`).** L'exactitude de leur relecture par le lecteur JSON de Godot n'est pas vérifiée (02 §8.3). Une borne sur les entiers reste à décider.
 
 ## 11. Conformité M0 / M1
 
@@ -567,4 +575,4 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 - Erreurs signalées, jamais corrigées silencieusement (aucun clamp de stock) ✅
 - Une seule implémentation de la quantité exploitable, une seule écriture des stocks ✅
 
-**Statut** : harmonisé à la revue finale M1, **non validé** par l'utilisateur. Points ouverts : section 10 (tolérances, seuils, catégorie d'erreur, dérivation RNG, etc.).
+**Statut** : harmonisé à la revue finale M1 ; contrat numérique float64 synchronisé en documentation (contrat cible, non implémenté). Validation humaine de ce document : non effectuée. Points ouverts : section 10.
