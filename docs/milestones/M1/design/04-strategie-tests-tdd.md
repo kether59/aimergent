@@ -457,5 +457,8 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 
 - **Conception initiale** : 2026-12-24 ; **revue finale M1 précédente** : 2026-12-28 (statut « harmonisé »).
 - **Commit historique `e556073`** : dernier commit de l'Implémentation 03 pour lequel la CI et les tests ont été exécutés (§9.2). Il ne valide pas le contrat float64.
-- **Commit de référence à la date de mise à jour** : `7ca4474` (branche `main`).
-- **Synchronisation documentaire numérique (2026-12-30)** : les modifications de `01`, `02`, `03`, `04` et `M1_In_Progress.md` sont **non commitées**. Aucun commit ni push n'a été effectué pour cette synchronisation, et aucune validation humaine n'a été accordée.
+- **Synchronisation documentaire numérique float64 (2026-12-30)** : commit `622f1e3` (« M4 correctif 01 »), qui inclut les fichiers `01`, `02`, `03`, `04` et `M1_In_Progress.md`. Ce commit fixe l'état de la synchronisation à sa date ; il ne constitue pas une validation humaine.
+- **Corrections finales de cette conception (2026-12-30)** : commit `e75041c` (même message), qui ne modifie que cette conception. Il intègre les corrections de couverture stricte (§5.3.A), de renouvellement (§5.3.1, point 5), de produit scalaire (§5.3.A) et des limites (§10).
+- **Commit de référence à la date de mise à jour** : `e75041c` (branche `main`), arbre de travail propre à cette date.
+- **CI** : le run `52832202599` est signalé comme entièrement vert par l'utilisateur. Il n'a pas été vérifié depuis cette session (`gh` n'est pas disponible).
+- **Statut** : synchronisation et corrections commitées ; **validation humaine non accordée** ; contrat float64 non implémenté ; tests float64 non écrits et non exécutés.

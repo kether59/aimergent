@@ -67,7 +67,7 @@ tests/
   fixtures/      données de test (default_grid.gd n'est pas compilable, voir ci-dessous)
 docs/
   architecture/  vue d'ensemble
-  ADR/           décisions d'architecture
+  adr/           décisions d'architecture
   milestones/    suivi et conceptions par milestone (M0, M1)
 .github/         CI et validation des pull requests
 ```
@@ -100,8 +100,10 @@ Les règles complètes sont dans [`AGENTS.md`](AGENTS.md). Les principes princip
 ## Documentation
 
 - [`AGENTS.md`](AGENTS.md) : règles du projet.
+- [`docs/README.md`](docs/README.md) : index de lecture de la documentation (ordre recommandé).
+- [`docs/glossaire.md`](docs/glossaire.md) : glossaire des termes physiques, numériques, biologiques et de code.
 - [`docs/architecture/overview.md`](docs/architecture/overview.md) : vue d'ensemble de l'architecture.
-- [`docs/ADR/`](docs/ADR/) : décisions d'architecture.
+- [`docs/adr/`](docs/adr/) : décisions d'architecture.
 - [`docs/milestones/M1/`](docs/milestones/M1/) : conception et suivi du milestone M1.
 
 ## Licence

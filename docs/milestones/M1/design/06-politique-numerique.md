@@ -1,0 +1,82 @@
+# AIMERGENT — M1 : Politique numérique
+
+**Date** : 2026-12-30
+**Statut** : document de synthèse. Il **ne crée aucune décision nouvelle** : il regroupe ce qui est déjà décidé ou arbitré, et ce qui reste ouvert. **Validation humaine : non accordée.** Sauf mention contraire, rien de ce qui est décrit ici n'est implémenté dans `src/`.
+
+**Sources faisant autorité** : 01 §9.0 à §9.3 et §12.5 ; 02 §5.6, §6.1, §8.3 ; 03 §2.C et §10 ; 05 §4 à §6 ; `M1_In_Progress.md`, section 5 (points 1, 14, 15, 17 à 20). En cas d'écart, ces documents prévalent sur ce résumé.
+
+---
+
+## 1. Règles générales
+
+1. **Non défini ≠ zéro.** Une valeur non renseignée dans une configuration est **refusée**. Elle n'est jamais remplacée par `0`, `false`, une chaîne vide ou une tolérance par défaut (02 §8.1, décision C). En Implémentation 02, les grandeurs requises sont initialisées à `NAN` précisément pour être refusées tant qu'elles ne sont pas renseignées.
+2. **Stock absent = 0 UQS.** Pour les stocks, 05 §3 et §5 fixent qu'une clé absente de `Cell.substances` vaut 0 UQS, et qu'une clé présente de valeur 0 est un stock nul. **Cette convention ne s'étend pas aux paramètres** : un paramètre non renseigné n'a pas la valeur 0.
+3. **Seuil ou tolérance non fixé : blocage.** Une fonction qui dépend d'un seuil non fixé ne peut pas être implémentée. Aucune valeur n'est inventée pour la débloquer.
+4. **Arrondi négatif : jamais silencieux.** Une valeur négative résultant d'une erreur d'arrondi est rejetée ou signalée explicitement ; elle n'est jamais convertie en zéro (01 §9.3).
+5. **Neutralisation et stock comptable.** La quantité réelle comptable reste dans le stock. Une quantité neutralisée n'est ni consommée, ni produite, ni supprimée, et n'est comptée qu'une fois même si elle reste sous le seuil pendant plusieurs cycles (01 §9.3, T-14 ; 03 §2.C).
+
+---
+
+## 2. Ce qui est décidé ou arbitré
+
+| Élément | Statut | Source | Implémentation |
+|---------|--------|--------|----------------|
+| Positions et directions internes en float64, structures dédiées ; `Vector3` seulement aux frontières Godot | **Décision utilisateur validée** (D1) | `M1_In_Progress.md`, point 18 ; 01 §9.0 | Non implémentée (code en `Vector3` float32) |
+| Float64 plutôt qu'entiers à pas fixe pour M1 | **Décision utilisateur validée** (D2) | point 18 | — |
+| Persistance des valeurs critiques en bits IEEE 754 hexadécimaux | **Décision utilisateur validée** (D3) | point 18 ; 02 §8.3 | Non implémentée |
+| Couverture géométrique : comparaison stricte des valeurs float64 représentées, sans tolérance géométrique implicite | **Décision utilisateur validée** (D4) | point 18 ; 01 §9.1 | Non implémentée (caractérisation float32 existante, point 15) |
+| Compilation Godot en double précision : étude séparée, aucune migration globale en M1 | **Décision utilisateur validée** (D5) | point 18 | — |
+| Entrées décimales : maximum 15 chiffres significatifs ; rejet au-delà ; hexadécimal IEEE 754 pour davantage de précision | **Décision utilisateur validée** | point 17 ; 02 §6.1 | Non implémentée ; contrôle automatisé des littéraux non défini |
+| `grid_origin == world_min`, égalité stricte composante par composante | **Arbitrage de synchronisation A3**, résolu au point 14 | 01 §9.1 ; 02 §4 | Appliqué en float32 depuis `e556073` (correction B) |
+| Périmètre de l'encodage exact : tout `float` autoritaire de l'état et de la configuration | **Arbitrage de synchronisation A1** | 02 §8.3 ; point 19 | Non implémenté |
+| Format hexadécimal canonique (16 caractères minuscules, signe de zéro conservé, NaN et ±∞ refusés) | **Arbitrage de synchronisation A2** | 02 §8.3 ; point 19 | Non implémenté |
+| Conversion RNG `u = n × 2^-53` pour `0 ≤ n < 2^53` | **Arbitrage de synchronisation A4** | 01 §12.5 ; point 19 | Non implémentée ; comportement hors domaine non spécifié |
+| Pas de `sin`, `cos`, `exp` pour les directions déterministes en M1 ; racine carrée autorisée | **Arbitrage de synchronisation A5** | 01 §9.0, §12.5 ; point 19 | Non implémenté |
+| Neutralisation binaire : stock strictement positif sous le seuil, entièrement neutralisé | **Règle de 01 V2.5.2 (validée)** ; seuil τ non fixé | 01 §9.3, T-07, T-14 ; 03 §2.C | Non implémentée (`read_stock` bloqué) |
+| Absence de clé = 0 UQS pour les stocks | **Convention de 05 V2.6.0 (validée)** | 05 §3, §5 | Non implémentée |
+| Soldes nets d'une réaction comparés exactement à `0.0` | **Choix d'implémentation de l'Implémentation 02**, non tranché par la politique | `M1_In_Progress.md`, section 3 ter | Implémenté dans `reaction_validator.gd` |
+
+**Note sur les arbitrages A1 à A5** : ils proviennent de la mission de synchronisation. Ils sont documentés dans 01, 02 et 03, mais ne sont pas des décisions antérieures de l'utilisateur. Ils restent à valider humainement, comme les documents eux-mêmes.
+
+---
+
+## 3. Ce qui reste ouvert
+
+Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des valeurs nulles.
+
+| Point ouvert | Portée | Bloque |
+|--------------|--------|--------|
+| **τ**, seuil de neutralisation | Valeur non fixée (01 §9.3 ; 03 §10.1) | `EnvironmentGrid.read_stock`, `commit_reactions`, neutralisation (04 §5.3.1, point 4) |
+| Convention pour `stock = τ` (neutralisé ou exploitable ?) | Non arbitrée | `read_stock` |
+| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
+| Tolérances par domaine (UQS, UE, distances) | Exigées par 01 §9.3 ; aucune valeur. Chaque domaine doit définir les siennes | Les fonctions du domaine concerné |
+| **ε_dir**, tolérance de normalité des directions | Valeur non fixée ; traitée séparément, dans le domaine des directions (01 §10.2) | Directions Cas A hors tolérance (04 §5.3.C). **Ne bloque pas `read_stock`** |
+| Comparaison des quantités proches de zéro (`D_s ≈ 0`) | Voir ambiguïté A en §5 | Allocation (`ResourceAllocator`, absent) |
+| Ordre des tirages RNG, dérivation des identifiants, rejet | Non arbitrés (01 §12.5 ; 03 §10.12) | Déterminisme au-delà du tuplet (04 §5.3.E) |
+| FMA et reproductibilité multiplateforme | À vérifier, non garanties (01 §9.0 ; 03 §10.13) | Toute propriété multiplateforme |
+| Entiers supérieurs à 2^53, dont `seed` | Non arbitré (02 §8.3 ; 03 §10.17) | Restauration de `seed` |
+| Contrôle automatisé des littéraux source (15 chiffres) | Mécanisme non défini (02 §6.1) | Vérification des littéraux du code et des tests |
+
+---
+
+## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
+
+- **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il est donc bloqué par **τ**, par la convention `stock = τ`, et par la tolérance d'arrondi de la politique UQS. **ε_dir n'en fait pas partie.**
+- **`commit_reactions`** est bloqué par `read_stock`, par le seuil et la tolérance de `C_total ≤ Q`, et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
+- L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que le point 1 de la section 5 du suivi n'est pas tranché.
+
+---
+
+## 5. Ambiguïtés relevées (non résolues ici)
+
+- **A. Zéro de l'allocation** : 01 §9.3 demande `D_s == 0` « à tolérance flottante près à définir à l'implémentation ». 05 §6.3 indique au contraire qu'« aucun seuil arbitraire n'est appliqué à `D(s) == 0` ». Les deux formulations ne sont pas compatibles. À arbitrer.
+- **B. Comparaison exacte des soldes nets** : la comparaison à `0.0` dans `ReactionValidator` est un choix d'implémentation. Elle n'est pas une règle de la politique, qui exige une tolérance propre au domaine UQS. À confirmer lors de la définition de cette tolérance.
+- **C. Dénomination** : 03 §2.C décrit `read_stock` comme « unique implémentation » de la politique, alors que la politique elle-même n'est pas fixée. La formulation reste exacte tant que τ est ouvert, mais elle ne doit pas laisser croire que la politique existe.
+
+---
+
+## 6. Ce que ce document ne fait pas
+
+- Il ne fixe aucune valeur de τ, de ε_dir ni de tolérance.
+- Il n'implémente rien et ne modifie aucun test.
+- Il ne valide aucun document de conception.
