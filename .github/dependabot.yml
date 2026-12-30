@@ -1,0 +1,11 @@
+# Mise à jour automatique des versions d'actions GitHub épinglées dans .github/workflows/.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - ci
+    commit-message:
+      prefix: ci

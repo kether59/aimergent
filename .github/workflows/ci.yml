@@ -1,0 +1,171 @@
+# AIMERGENT — Intégration continue.
+#
+# Déclenchée sur chaque push vers main, chaque pull request et sur demande manuelle.
+# Jobs :
+#   1. hygiene         : fichiers interdits suivis par git, mutations de test laissées en place, stubs obsolètes.
+#   2. godot-tests     : Godot 4.8 Linux headless : import, vérification de syntaxe de tous les scripts,
+#                        puis les deux runners de tests (officiel et alternatif).
+#   3. workflow-lint   : validation syntaxique des workflows GitHub (actionlint).
+#
+# Le checksum de l'archive Godot est épinglé : toute modification de l'archive fait échouer le job.
+# Pour mettre à jour Godot : changer GODOT_VERSION et GODOT_SHA512 ensemble, à partir du fichier
+# SHA512-SUMS.txt officiel de la release.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_SHA512: "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
+
+jobs:
+  hygiene:
+    name: Hygiène du dépôt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Fichiers interdits suivis par git
+        run: |
+          set -uo pipefail
+          bad=$(git ls-files | grep -E '^(\.godot/|tests/stubs/)|\.(tmp|bak|log)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Fichiers qui ne doivent pas être versionnés :"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Mutations de contrôle de sensibilité laissées dans le code
+        run: |
+          set -uo pipefail
+          if git grep -n -e 'false and' -- src tests; then
+            echo "::error::Une mutation de sensibilité ('false and') est présente dans src/ ou tests/."
+            exit 1
+          fi
+
+      - name: Références à des stubs supprimés
+        run: |
+          set -uo pipefail
+          if git grep -n -e 'stubs/' -- src tests; then
+            echo "::error::Le code ou les tests référencent encore tests/stubs/ (supprimé)."
+            exit 1
+          fi
+
+  godot-tests:
+    name: Godot 4.8 — syntaxe et tests
+    needs: hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Dépendances runtime de l'exécutable Godot (headless)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1 libxcursor1 libxinerama1 libxrandr2 libxi6 libgl1 unzip
+
+      - name: Télécharger Godot et vérifier le checksum
+        run: |
+          set -euo pipefail
+          archive="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/${archive}"
+          echo "${GODOT_SHA512}  godot.zip" | sha512sum -c -
+          mkdir -p "$RUNNER_TEMP/godot"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          bin="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$bin"
+          echo "GODOT_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Vérifier la version du moteur
+        run: |
+          set -euo pipefail
+          version=$("$GODOT_BIN" --version)
+          echo "Godot : $version"
+          case "$version" in
+            4.8.*) ;;
+            *) echo "::error::Version Godot incompatible : $version (4.8 attendu)"; exit 1 ;;
+          esac
+
+      - name: Import des ressources (reconstruit le cache des class_name)
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path "$GITHUB_WORKSPACE" --import
+
+      - name: Vérification de syntaxe de chaque script
+        run: |
+          set -uo pipefail
+          fail=0
+          while IFS= read -r -d '' f; do
+            # Fixture connue non compilable (voir docs/milestones/M1/M1_In_Progress.md, §6) : exclue explicitement.
+            case "$f" in
+              tests/fixtures/*) echo "Exclu (fixture connue non compilable) : $f"; continue ;;
+            esac
+            out=$("$GODOT_BIN" --headless --path "$GITHUB_WORKSPACE" --check-only --script "res://$f" 2>&1)
+            rc=$?
+            if [ $rc -ne 0 ] || grep -qiE 'parse error|script error|warning' <<<"$out"; then
+              echo "::error file=$f::Échec de vérification de syntaxe"
+              echo "$out"
+              fail=1
+            fi
+          done < <(find src tests -name '*.gd' -print0)
+          exit $fail
+
+      - name: Tests — runner officiel (test_runner_main.gd)
+        run: |
+          set -uo pipefail
+          "$GODOT_BIN" --headless --path "$GITHUB_WORKSPACE" --script "res://tests/test_runner_main.gd" > "$RUNNER_TEMP/official.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/official.log"
+          if [ $rc -ne 0 ] || grep -qE 'INVALID|FAIL:|SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/official.log"; then
+            echo "::error::Échec du runner officiel (code $rc)"
+            exit 1
+          fi
+
+      - name: Tests — runner alternatif (test_runner.gd)
+        run: |
+          set -uo pipefail
+          "$GODOT_BIN" --headless --path "$GITHUB_WORKSPACE" --script "res://tests/test_runner.gd" > "$RUNNER_TEMP/alternative.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/alternative.log"
+          if [ $rc -ne 0 ] || grep -qE 'INVALID|FAIL:|SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/alternative.log"; then
+            echo "::error::Échec du runner alternatif (code $rc)"
+            exit 1
+          fi
+
+      - name: Conserver les journaux en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  workflow-lint:
+    name: Lint des workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: actionlint 1.7.7
+        run: |
+          set -euo pipefail
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color

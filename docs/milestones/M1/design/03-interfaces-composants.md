@@ -116,6 +116,10 @@ Propriétés garanties :
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float 64 bits par composante. `Vector3` étant en float 32 bits, un calcul fait dans `Vector3` détecterait un débordement trop tôt.
 5. **Non implémentées** : `read_stock` et `commit_reactions`, bloquées par le seuil de tolérance (05 §13, 01 §9.3) et par l'allocation.
+6. **Règle d'origine (correction B)** : `grid_origin` doit être **exactement égal** à `world_min`, composante par composante (convention M1, 05 V2.6.0). Cela précise 01 §9.1, qui autorise `grid_origin ≤ world_min` ; 01 n'a pas été modifié et reste à aligner. Comparaison float exacte, sans tolérance.
+7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
+8. **Caractérisation des bornes flottantes (mission finale #03)** : la couverture est comparée en float 64 bits à la composante stockée de `world_max` (float 32 bits), sans tolérance. Exemple : `world_max.x = 0.3` n'est pas couvert par `3 × 0.1`. Règle de précision à décider (M1_In_Progress, point 15).
+9. **Paramètres nuls typés** : refusés par le moteur Godot 4.8 avant l'appel, sans `OpResult` (M1_In_Progress, point 16). Décision requise pour un contrat non typé.
 
 ### D. MetabolismEngine
 
@@ -379,7 +383,7 @@ static func validate_geometry(env: AquaticEnvironment) -> OpResult              
 static func cell_for_position(p: Vector3, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
 static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ : seuil non fixé
 static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
-static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique
+static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
 static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
 
 # MetabolismEngine

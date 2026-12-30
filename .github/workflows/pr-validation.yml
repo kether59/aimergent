@@ -1,0 +1,107 @@
+# AIMERGENT — Validation des pull requests.
+#
+# Contrôles de processus, complémentaires de la CI (ci.yml) :
+#   - titre et description non vides ;
+#   - aucun fichier généré, temporaire ou obsolète dans le diff ;
+#   - aucun fichier de plus de 1 Mio ajouté ou modifié ;
+#   - documents de référence 01 et 05 : modification uniquement avec l'étiquette
+#     « design-change-approved » (décision explicite requise, cf. AGENTS.md §11) ;
+#   - aucune mutation de test laissée dans le diff.
+#
+# Pour bloquer le merge : configurer ces jobs et « CI » comme checks requis dans la protection de main
+# (Settings → Branches). Ce réglage est hors du dépôt et doit être fait par un administrateur.
+
+name: PR validation
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-rules:
+    name: Règles de pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Récupérer l'historique complet
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Titre et description
+        run: |
+          set -uo pipefail
+          fail=0
+          if [ "${#PR_TITLE}" -lt 10 ]; then
+            echo "::error::Le titre de la pull request est trop court (10 caractères minimum)."
+            fail=1
+          fi
+          if [ -z "${PR_BODY//[[:space:]]/}" ]; then
+            echo "::error::La description de la pull request est vide."
+            fail=1
+          fi
+          exit $fail
+
+      - name: Fichiers interdits dans le diff
+        run: |
+          set -uo pipefail
+          changed=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA...$HEAD_SHA")
+          bad=$(grep -E '^\.godot/|^tests/stubs/|\.(tmp|bak|log)$|(^|/)\.DS_Store$' <<<"$changed" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Fichiers interdits dans le diff :"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Fichiers volumineux
+        run: |
+          set -uo pipefail
+          fail=0
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            size=$(git cat-file -s "$HEAD_SHA:$f" 2>/dev/null || echo 0)
+            if [ "$size" -gt 1048576 ]; then
+              echo "::error file=$f::Fichier de plus de 1 Mio ($size octets)."
+              fail=1
+            fi
+          done < <(git diff --name-only --diff-filter=ACMR "$BASE_SHA...$HEAD_SHA")
+          exit $fail
+
+      - name: Documents de référence 01 et 05 protégés
+        run: |
+          set -uo pipefail
+          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+          protected=$(grep -E '^docs/milestones/M1/design/0[15]-' <<<"$changed" || true)
+          if [ -n "$protected" ]; then
+            if jq -e 'index("design-change-approved")' <<<"$PR_LABELS" > /dev/null; then
+              echo "Modification de documents protégés autorisée par l'étiquette design-change-approved :"
+              echo "$protected"
+            else
+              echo "::error::Documents protégés modifiés sans l'étiquette « design-change-approved » :"
+              echo "$protected"
+              exit 1
+            fi
+          else
+            echo "Aucun document protégé modifié."
+          fi
+
+      - name: Mutations de contrôle de sensibilité
+        run: |
+          set -uo pipefail
+          if git grep -n -e 'false and' "$HEAD_SHA" -- src tests; then
+            echo "::error::Une mutation de sensibilité ('false and') est présente dans la pull request."
+            exit 1
+          fi

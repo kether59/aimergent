@@ -28,8 +28,11 @@ static func validate_geometry(env: AquaticEnvironment) -> OpResult:
 		return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "grid_dims doit être ≥ 1 sur chaque axe")
 	if not (env.world_min.x < env.world_max.x and env.world_min.y < env.world_max.y and env.world_min.z < env.world_max.z):
 		return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "world_min doit être strictement inférieur à world_max")
-	if not (env.grid_origin.x <= env.world_min.x and env.grid_origin.y <= env.world_min.y and env.grid_origin.z <= env.world_min.z):
-		return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "grid_origin doit être ≤ world_min")
+	# Convention M1 (05 V2.6.0) : grid_origin = world_min exactement, composante par composante.
+	# Comparaison float exacte, sans tolérance : Vector3 == utiliserait is_equal_approx.
+	for axis: int in 3:
+		if env.grid_origin[axis] != env.world_min[axis]:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "grid_origin doit être égal à world_min (convention M1)")
 
 	# Débordements intermédiaires (01 §9.1) : calcul en float 64 bits par composante, car
 	# Vector3 est en float 32 bits et ne doit pas servir à détecter un débordement de cell_size.
@@ -74,30 +77,43 @@ static func cell_for_position(p: Vector3, env: AquaticEnvironment) -> OpResult:
 # Godot 4.8 interdit les collections typées imbriquées : le dictionnaire interne est donc
 # non typé et ses clés/valeurs sont vérifiées à l'exécution (type int, float fini ≥ 0).
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult:
+	# Phase 1 : validation complète, sans aucune mutation.
 	for cell_id: int in renewal_rates:
 		if cell_id < 0 or cell_id >= cells.size():
 			return OpResult.error(OpResult.ErrorCategory.INVALID_CELL, "cell_id de renouvellement hors grille : %d" % cell_id)
+		# Une cellule nulle ne doit jamais être déréférencée.
+		if cells[cell_id] == null:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CELL, "cellule nulle de renouvellement (cell_id %d)" % cell_id)
 		var per_substance: Dictionary = renewal_rates[cell_id]
 		for substance_id: Variant in per_substance:
-			if typeof(substance_id) != TYPE_INT or int(substance_id) < 1:
-				return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "substance_id de renouvellement invalide")
+			if typeof(substance_id) != TYPE_INT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "substance_id de renouvellement non entier")
+			if int(substance_id) < 1:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "substance_id de renouvellement invalide (< 1)")
 			var rate: Variant = per_substance[substance_id]
-			if typeof(rate) != TYPE_FLOAT or not is_finite(rate) or rate < 0.0:
+			if typeof(rate) != TYPE_FLOAT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "taux de renouvellement non flottant")
+			if not is_finite(rate) or rate < 0.0:
 				return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "taux de renouvellement non fini ou négatif")
 
-	# Calcul complet des nouvelles valeurs, puis écriture.
+	# Phase 2 : calcul complet des nouvelles valeurs, sans écriture.
 	var pending: Dictionary[int, Dictionary] = {}
 	for cell_id: int in renewal_rates:
 		var cell: Cell = cells[cell_id]
 		var updated: Dictionary[int, float] = cell.substances.duplicate()
 		var per_substance: Dictionary = renewal_rates[cell_id]
 		for substance_id: int in per_substance:
-			var new_value: float = float(updated.get(substance_id, 0.0)) + float(per_substance[substance_id])
+			# Un stock existant invalide est une violation d'invariant : ni additionné, ni réécrit (05 §5).
+			var current: float = float(updated.get(substance_id, 0.0))
+			if not is_finite(current) or current < 0.0:
+				return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "stock existant invalide avant renouvellement (cell_id %d, substance %d)" % [cell_id, substance_id])
+			var new_value: float = current + float(per_substance[substance_id])
 			if not is_finite(new_value):
 				return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "stock non fini après renouvellement (cell_id %d)" % cell_id)
 			updated[substance_id] = new_value
 		pending[cell_id] = updated
 
+	# Phase 3 : écriture, uniquement lorsque tout a été validé et calculé.
 	for cell_id: int in pending:
 		cells[cell_id].substances = pending[cell_id]
 	return OpResult.ok_empty()

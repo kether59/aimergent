@@ -16,9 +16,9 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.ABSENT`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
 | **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
 | **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : quantité comptable en UQS ; absence de clé = 0 UQS ; valeurs finies et ≥ 0 ; substance_id doit exister dans le registre) |
-| **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
-| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `seed: int`, `substances: Array[Substance]` (registre), `grid: Environment` (géométrie seule), `reactions: Array[MetabolicReaction]`, `initial_stocks: Dictionary[int, Dictionary[int, float]]`, `renewal_rates: Dictionary[int, Dictionary[int, float]]` |
-| **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: Environment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
+| **AquaticEnvironment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
+| **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `seed: int`, `substances: Array[Substance]` (registre), `grid: AquaticEnvironment` (géométrie seule), `reactions: Array[MetabolicReaction]`, `initial_stocks: Dictionary[int, Dictionary]`, `renewal_rates: Dictionary[int, Dictionary]` |
+| **SimulationState** | Instantané complet d'une simulation à un cycle donné, pour sauvegarde/restoration. | `absolute_cycle: int`, `organisms: Array[Organism]`, `environment: AquaticEnvironment`, `config: SimulationConfig`, `save_format_version: int`, `engine_version: String` |
 | **ReactantDemand** | Demande d'un réactif pour une réaction (§3.8). | `substance_id`, `coefficient`, `required_quantity` |
 | **ReactionRequest** | Demande réactionnelle complète d'une réaction d'un organisme (§3.8). | `organism_id`, `reaction_id`, `cell_id`, `xi_max`, `reactants: Array[ReactantDemand]` |
 | **ReactionAllocation** | Résultat d'allocation d'une réaction : un seul avancement effectif (§3.8). | `organism_id`, `reaction_id`, `cell_id`, `xi_effective` |
@@ -38,7 +38,7 @@ Le diagramme suivant (Mermaid) montre les dépendances principales entre les obj
 subgraph Config [Configuration de simulation autonome]
   SimulationConfig -->|registre| Substance
   SimulationConfig -->|réactions| MetabolicReaction
-  SimulationConfig -->|géométrie| Environment
+  SimulationConfig -->|géométrie| AquaticEnvironment
 end
 
 subgraph Runtime [Mémoire vive par cycle]
@@ -49,7 +49,7 @@ end
 
 subgraph State [État de simulation sauvegardé]
   SimulationState --> Organism [*]
-  SimulationState --> Environment
+  SimulationState --> AquaticEnvironment
   SimulationState --> SimulationConfig
 
 end
@@ -61,9 +61,9 @@ style State fill:#f3e5f5,stroke:#8e24aa
 
 **Liaisons importantes** :
 
-- `SimulationConfig` référence le registre `substances`, toutes les `MetabolicReaction` et la géométrie de l'`Environment` ; ces éléments sont immuables après validation.
+- `SimulationConfig` référence le registre `substances`, toutes les `MetabolicReaction` et la géométrie de l'`AquaticEnvironment` ; ces éléments sont immuables après validation.
 - Chaque `Organism` possède une liste de `reaction_id` qu'il peut exécuter. Ces références sont **stockées** dans la sauvegarde (`organisms[].reactions`) et doivent exister dans `config.reactions` ; une référence inconnue est refusée (§8.2).
-- L'`Environment` (grille, world bounds) est partagé par tous les organismes.
+- L'`AquaticEnvironment` (grille, world bounds) est partagé par tous les organismes.
 - `SimulationState` capture une photographie complète (organismes, environnement) pour reprise.
 
 ---
@@ -71,6 +71,8 @@ style State fill:#f3e5f5,stroke:#8e24aa
 ## 3. Structures GDScript proposées
 
 Toutes les classes ci‑dessous utilisent le typage statique de GDScript 4.x. `class_name` est précisé là où cela apporte une aide à la compilation.
+
+**Contrainte Godot 4.8 (Implémentation 03)** : les collections typées imbriquées ne sont pas acceptées (`Dictionary[int, Dictionary[int, float]]` provoque une erreur de parse « Nested typed collections are not supported »). Les dictionnaires imbriqués sont donc déclarés `Dictionary[int, Dictionary]`. Le dictionnaire interne est vérifié à l'exécution : clé `int` ≥ 1 pour une substance, valeur `float` finie et ≥ 0 pour une quantité ou un taux. Les contrats de valeurs de ce document ne changent pas.
 
 ### 3.1 `class_name Substance`
 
@@ -189,10 +191,12 @@ class_name Cell
 var substances: Dictionary[int, float] = {}
 ```
 
-### 3.5 `class_name Environment`
+Statut Cell : **implémentée** (Implémentation 03, `src/data/cell.gd`).
+
+### 3.5 `class_name AquaticEnvironment`
 
 ```gdscript
-class_name Environment
+class_name AquaticEnvironment
 
 var world_min: Vector3
 var world_max: Vector3
@@ -201,6 +205,8 @@ var cell_size: float
 var grid_dims: Vector3i
 var cells: Array[Cell] = []
 ```
+
+Statut AquaticEnvironment : **implémentée** (Implémentation 03, `src/data/aquatic_environment.gd`). Le nom `AquaticEnvironment` remplace `Environment` : `Environment` est une classe native de Godot 4, et une déclaration `class_name Environment` la masquerait. Ce renommage est à valider (suivi M1, point 12). Règle de configuration M1 : `grid_origin` doit être **exactement** égal à `world_min`, composante par composante (convention 05 V2.6.0, correction B ; aucune tolérance).
 
 ### 3.6 `class_name SimulationConfig`
 
@@ -216,11 +222,13 @@ var reserves_initiales: float              # UE (>0, ≤ reserves_max)
 var reserves_max: float                    # UE (>0)
 var seed: int                              # graine de simulation
 var substances: Array[Substance]           # registre des substances (identifiants uniques) ; restauré depuis config.substances (§8)
-var grid: Environment                      # géométrie (world_min, world_max, grid_origin, cell_size, grid_dims) ; Environment.cells reste vide dans la configuration
+var grid: AquaticEnvironment                      # géométrie (world_min, world_max, grid_origin, cell_size, grid_dims) ; AquaticEnvironment.cells reste vide dans la configuration
 var reactions: Array[MetabolicReaction]    # configuration métabolique (remplace l'ancien nom reaction_configs)
-var initial_stocks: Dictionary[int, Dictionary[int, float]]  # cell_id → substance_id → UQS (stock initial ; jamais utilisé pour l'allocation)
-var renewal_rates: Dictionary[int, Dictionary[int, float]]   # cell_id → substance_id → UQS/cycle (apport externe, §5.5)
+var initial_stocks: Dictionary[int, Dictionary]  # cell_id → substance_id → UQS (stock initial ; jamais utilisé pour l'allocation)
+var renewal_rates: Dictionary[int, Dictionary]   # cell_id → substance_id → UQS/cycle (apport externe, §5.5)
 ```
+
+Statut SimulationConfig : **non implémentée** (composant ultérieur ; seule la géométrie `AquaticEnvironment` existe).
 
 ### 3.7 `class_name SimulationState`
 
@@ -229,7 +237,7 @@ class_name SimulationState
 
 var absolute_cycle: int
 var organisms: Array[Organism]
-var environment: Environment               # en sauvegarde : seules les cellules sont persistées ; la géométrie est celle de config.grid (invariant §8)
+var environment: AquaticEnvironment               # en sauvegarde : seules les cellules sont persistées ; la géométrie est celle de config.grid (invariant §8)
 # Champ `rng_state` supprimé (stratégie RNG Option 2 : pas d'état persistant).
 var config: SimulationConfig
 var save_format_version: int = 1
@@ -290,11 +298,11 @@ class_name AllocationResult
 var allocations: Array[ReactionAllocation]
 
 # cell_id → substance_id → C_total(s) : consommation totale de la substance dans la cellule (UQS).
-var consumed_by_cell: Dictionary[int, Dictionary[int, float]]
+var consumed_by_cell: Dictionary[int, Dictionary]
 
 # cell_id → substance_id → quantité neutralisée lue pour ce cycle (UQS), uniquement pour les substances demandées.
 # Information de traçabilité : elle n'est jamais consommée, jamais cumulée entre cycles, jamais stockée dans l'état.
-var neutralized_by_cell: Dictionary[int, Dictionary[int, float]]
+var neutralized_by_cell: Dictionary[int, Dictionary]
 ```
 
 Unités distinctes : avancements en UR (`xi_*`), quantités de substance en UQS (`required_quantity`, `consumed_by_cell`), coefficients en UQS/UR (`coefficient`).
@@ -364,11 +372,11 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 | `maintenance_cost_per_second` | `float` | UE/s | ≥ 0. |
 | `reserves_initiales` | `float` | UE | >0, ≤ reserves_max. |
 | `seed` | `int` | — | Graine globale, dérivée aux sous-systèmes. |
-| `grid_origin`, `world_min`, `world_max` | `Vector3` | m | Finis, non NaN/∞. |
+| `grid_origin`, `world_min`, `world_max` | `Vector3` | m | Finis, non NaN/∞. `grid_origin` = `world_min` exactement (convention M1). |
 | `cell_size` | `float` | m | >0, finie. |
 | `grid_dims` | `Vector3i` | cellules | ≥1 par axe. |
-| `initial_stocks` | `Dictionary[int, Dictionary[int, float]]` | UQS | Stock initial par cellule et substance ; clé absente = 0 UQS. |
-| `renewal_rates` | `Dictionary[int, Dictionary[int, float]]` | UQS/cycle | Apport externe appliqué une fois par cycle ; clé absente = pas de renouvellement. |
+| `initial_stocks` | `Dictionary[int, Dictionary]` | UQS | Stock initial par cellule et substance ; clé absente = 0 UQS. |
+| `renewal_rates` | `Dictionary[int, Dictionary]` | UQS/cycle | Apport externe appliqué une fois par cycle ; clé absente = pas de renouvellement. |
 | `required_quantity`, `consumed_by_cell`, stocks | `float` | UQS | Quantités de substance. |
 | `xi_max`, `xi_effective` | `float` | UR (par cycle) | Avancements. `limite_debit` est exprimé en UR/cycle. |
 | `cell_id` | `int` | — | Entier dans [0, N−1], N = grid_dims.x · grid_dims.y · grid_dims.z (§5.5). |
@@ -386,7 +394,7 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 | `Substance` | `id`, `name`, `unit` (après validation du registre) |
 | `MetabolicReaction` | `reaction_id`, `reactants`, `products` (structure figée), `delta_g_type`, `delta_g_conditions` (si présents), `energie_attribuee_par_UR`, `fraction_recuperee`, `limite_debit` |
 | `SimulationConfig` | Tous les champs initiaux (`dt`, `movement_speed`, `movement_cost`, `direction_persistence_cycles`, `maintenance_cost_per_second`, `reserves_initiales`, `reserves_max`, `seed`, `substances`, `grid`, `reactions`, `initial_stocks`, `renewal_rates`) |
-| `Environment` | `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`, structure des `cells` (après initialisation) |
+| `AquaticEnvironment` | `world_min`, `world_max`, `grid_origin`, `cell_size`, `grid_dims`, structure des `cells` (après initialisation) |
 
 **Responsabilité** : La validation complète de ces structures s'effectue une fois au démarrage (phase d'initialisation) via un validateur de configuration (non inclus dans le périmètre M1 mais attendu). Toute modification post‑validation doit lever une erreur ; aucune correction silencieuse n'est effectuée.
 
@@ -429,7 +437,7 @@ Règles d'identifiants et d'absence :
 - **Finitude** : toute valeur est vérifiée par `is_finite()`. Une valeur très grande mais finie (ex. 1.5e308) est valide ; aucun seuil du type `> 1e308` n'est utilisé.
 - **Absence ≠ inconnu** : une clé **absente** d'un dictionnaire (`Cell.substances`, `initial_stocks`, `renewal_rates`) vaut 0 UQS ou « pas de renouvellement ». Un `substance_id` **présent mais inconnu du registre** est une erreur : rejet à la configuration (§6.1), refus à la restauration (§8.2).
 - **`substance_id`** : entier déclaré dans `SubstanceRegistry`.
-- **`cell_id`** : entier dans [0, N−1], avec N = grid_dims.x · grid_dims.y · grid_dims.z. Convention validée (décision humaine D), seule convention admise : `cell_id = x + grid_dims.x · (y + grid_dims.y · z)`, où (x, y, z) est l'indice de cellule défini en 01 §9.1 (`cell_index`). `Environment.cells[cell_id]` désigne la cellule correspondante.
+- **`cell_id`** : entier dans [0, N−1], avec N = grid_dims.x · grid_dims.y · grid_dims.z. Convention validée (décision humaine D), seule convention admise : `cell_id = x + grid_dims.x · (y + grid_dims.y · z)`, où (x, y, z) est l'indice de cellule défini en 01 §9.1 (`cell_index`). `AquaticEnvironment.cells[cell_id]` désigne la cellule correspondante.
 - **Quantité neutralisée** : `StockReading.neutralized` est un état observable du stock à un instant donné. Il est recalculé à chaque cycle à partir du stock courant ; il n'est jamais additionné entre cycles et n'est jamais une consommation ni une perte de matière (01 §9.3, T-14). Le stock comptable reste la seule quantité persistée.
 - **Aucun état RNG** : aucune de ces structures ne contient de `rng_state` (stratégie Option 2, §12).
 
@@ -454,9 +462,9 @@ Règles d'identifiants et d'absence :
    - `fraction_recuperee ∈ [0, 1]`. Hors intervalle → rejet.
    - `limite_debit ≥ 0`. Négatif → rejet.
    - `conditions` liste doit être vide en M1. Non vide → rejet.
-3. **Environment** : contraintes géométriques (§9.1) et numériques (finies, `world_min < world_max`, `grid_origin ≤ world_min`, couverture vérifiée). Tout débordement intermédiaire (`NaN`, `±∞`) → rejet avant simulation.
+3. **AquaticEnvironment** : contraintes géométriques (§9.1) et numériques (finies, `world_min < world_max`, `grid_origin = world_min` exactement (convention M1), couverture vérifiée). Tout débordement intermédiaire (`NaN`, `±∞`) → rejet avant simulation.
 4. **SimulationConfig** : vérification de cohérence (ex. `reserves_initiales ≤ reserves_max`, `dt > 0`, etc.) ; `initial_stocks` et `renewal_rates` : quantités/taux finies et ≥ 0 ; `initial_stocks` : quantité absente = 0 UQS ; `renewal_rates` : taux en UQS/cycle, 0 = absence de renouvellement.
-5. **Environment** (données des cellules) : chaque `Cell.substances` : `substance_id` doit exister dans le registre global ; quantité (si présente) finie et ≥ 0 ; absence de clé = 0 UQS.
+5. **AquaticEnvironment** (données des cellules) : chaque `Cell.substances` : `substance_id` doit exister dans le registre global ; quantité (si présente) finie et ≥ 0 ; absence de clé = 0 UQS.
 
 ### 6.2 Validation pendant l'exécution (invariants)
 
@@ -566,7 +574,7 @@ Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **
 - Une **clé absente** d'un dictionnaire de substances vaut 0 UQS (stock) ou « pas de renouvellement ». Une clé **présente** doit référencer un `substance_id` déclaré dans `config.substances`.
 - Les clés JSON sont des chaînes : elles sont converties en entiers ; une clé non entière est refusée.
 - `config.substances` est le registre de la sauvegarde ; `config.reactions` est la configuration métabolique, validée à la restauration.
-- `environment` ne contient que `cells` : la géométrie est celle de `config.grid` (invariant : `Environment` en mémoire = `config.grid` + `cells`).
+- `environment` ne contient que `cells` : la géométrie est celle de `config.grid` (invariant : `AquaticEnvironment` en mémoire = `config.grid` + `cells`).
 - `Vector3` et `Vector3i` sont sérialisés en objets `{"x", "y", "z"}` ; les grandeurs sont des nombres JSON.
 - `delta_g_reaction`, `delta_g_type` et `delta_g_conditions` sont absents si `has_delta_g_reaction` vaut `false` et obligatoires sinon ; ils ne sont jamais injectés par défaut.
 - Chaque substance contient `formula` (chaîne vide si la donnée n'a pas de formule) et `unit` (obligatoire, valeur `"UQS"`).
@@ -633,7 +641,7 @@ Les décisions restantes (tolérances numériques) n'empêchent pas la définiti
 
 ## 10. Conséquences pour les futures interfaces
 
-- **Interface rendu / simulation** : les structures de données proposées sont totalement dissociées des `Node` Godot. Un système de visualisation pourra lire les `Organism` et `Environment` pures et créer des instances de `MeshInstance` ou de `Sprite` en fonction des valeurs `reserves` (taille sphère), `direction` (orientation), etc.
+- **Interface rendu / simulation** : les structures de données proposées sont totalement dissociées des `Node` Godot. Un système de visualisation pourra lire les `Organism` et `AquaticEnvironment` pures et créer des instances de `MeshInstance` ou de `Sprite` en fonction des valeurs `reserves` (taille sphère), `direction` (orientation), etc.
 - **Interface IA / observation** : le modèle `SimulationState` complet, sérialisable en JSON, peut être sérialisé pour alimenter des modèles locaux (Ollama) de manière asynchrone, sans impacter la boucle de simulation déterministe.
 - **Interface de chargement / sauvegarde** : l'utilisateur voit un fichier JSON autonome (décision humaine A) ; la sérialisation est encapsulée dans `SaveService` et le parseur JSON du moteur.
 - **Extensions futures (M2‑M5)** : l'ajout de génome, mutations, ou base de données externe pourra se faire en prolongeant les classes existantes (ex. `Organism` peut acquérir un champ `genome: Array[int]`) sans casser la sérialité JSON tant que `save_format_version` est incrémenté. La sauvegarde autonome (configuration statique et état dynamique dans un seul JSON versionné) garantit une évolutivité limitée aux changements apportés.
@@ -662,7 +670,7 @@ Cette section consigne les décisions ouvertes de §9, arbitrées pour le lancem
 
 ### Décision 2 — Niveau de détail de la grille spatiale : **grille 3D régulière confirmée**
 
-- Le modèle « zone = position exacte, sans partage » n'est pas retenu pour M1 : il empêche la sémantique de partage de stocks entre organismes de même cellule (§9.1/§9.2) et alourdit le modèle. La grille 3D régulière (§9.1) est confirmée, avec `grid_origin = world_min` (convention recommandée).
+- Le modèle « zone = position exacte, sans partage » n'est pas retenu pour M1 : il empêche la sémantique de partage de stocks entre organismes de même cellule (§9.1/§9.2) et alourdit le modèle. La grille 3D régulière (§9.1) est confirmée, avec `grid_origin = world_min` (convention M1 imposée, correction B ; 05 V2.6.0).
 
 ### Décision 3 — Tolérances numériques : politique par domaine, valeurs non fixées
 

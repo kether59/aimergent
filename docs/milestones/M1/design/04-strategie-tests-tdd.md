@@ -93,7 +93,7 @@ Les tests vérifient les exigences de conception (01, 02, 03, 05), pas l'implém
 
 ### 5.1 Tests implémentés et exécutés
 
-Exécution courante (voir §7) : **6 suites, 285 assertions, 0 échec**. Chaque suite est déclarée avec un nombre d'assertions exact ; le runner signale `INVALID` en cas d'écart.
+Exécution courante (voir §7) : **6 suites, 348 assertions, 0 échec**. Chaque suite est déclarée avec un nombre d'assertions exact ; le runner signale `INVALID` en cas d'écart.
 
 | Suite | Fichier | Assertions déclarées / enregistrées | Résultat | Ce qu'elle vérifie |
 |-------|---------|-------------------------------------|----------|--------------------|
@@ -102,7 +102,7 @@ Exécution courante (voir §7) : **6 suites, 285 assertions, 0 échec**. Chaque 
 | `TestSubstanceRegistry` | `tests/unit/data/test_substance_registry.gd` | 37 / 37 | PASS | Registre : unicité, lecture par copie (encapsulation), substances inconnues. |
 | `TestMetabolicReaction` | `tests/unit/data/test_metabolic_reaction.gd` | 10 / 10 | PASS | Valeurs par défaut de `MetabolicReaction` (ΔG `ABSENT`, limites `NAN`). |
 | `TestReactionValidator` | `tests/unit/validation/test_reaction_validator.gd` | 111 / 111 | PASS | `ReactionValidator` (01 T-17, T-19) : structure, coefficients, doublons, substances inconnues, matrice ΔG complète (12 combinaisons), `fraction_recuperee`, `limite_debit` (0, positif, négatif, NaN, infini), solde net. |
-| `TestEnvironmentGrid` | `tests/unit/environment/test_environment_grid.gd` | 87 / 87 | PASS | `AquaticEnvironment` / `EnvironmentGrid` : géométrie (T-18), débordements float 64 bits, indexation position → `cell_id` (T-11, bornes semi-ouvertes, `world_max`), refus hors volume, renouvellement (addition, atomicité, taux invalides, débordement), invariants de stock (sans correction). |
+| `TestEnvironmentGrid` | `tests/unit/environment/test_environment_grid.gd` | 150 / 150 | PASS | `AquaticEnvironment` / `EnvironmentGrid` : géométrie (T-18), règle `grid_origin = world_min` exacte sur chaque axe (correction B), débordements float 64 bits, indexation position → `cell_id` (T-11, bornes semi-ouvertes, `world_max`), refus hors volume, renouvellement (addition, atomicité, taux invalides, débordement, cellule nulle sans mutation partielle, correction A), invariants de stock (sans correction ; stock existant négatif ou NaN → `INVARIANT_VIOLATION`, sans écriture), types incorrects dans le renouvellement (`INVALID_TYPE`), limites flottantes de couverture (1 ulp float32 par axe, valeur stockée comme référence, sans epsilon). |
 
 Ces suites testent les classes de production, avec des données abstraites (identifiants 1, 2, 3, valeurs de test). Elles ne fixent aucune valeur biologique ni seuil de tolérance.
 
@@ -202,9 +202,9 @@ Dernière exécution documentée : Implémentation 03, sur le dépôt `D:\godot\
 - **Deuxième runner** : `Godot_v4.8-stable_win64_console.exe --headless --path D:/godot/aimergent --script res://tests/test_runner.gd`
 - **Version Godot** : `4.8.stable.official.6b1d9928d`
 - **Code de sortie** : `0` (les deux runners)
-- **Totaux** : 285 assertions réussies, 0 échec, 0 test invalide.
+- **Totaux** : 348 assertions réussies, 0 échec, 0 test invalide.
 - **Sortie** : aucune ligne d'erreur ni d'avertissement.
-- **Contrôle de sensibilité** (`TestEnvironmentGrid`) : désactivation de la couverture de grille (2 échecs), élargissement de la borne haute d'indexation (1 échec), acceptation des stocks négatifs (2 échecs). Chaque mutation a été restaurée.
+- **Contrôle de sensibilité** (`TestEnvironmentGrid`) : désactivation de la couverture de grille (2 échecs), élargissement de la borne haute d'indexation (1 échec), acceptation des stocks négatifs (2 échecs), garde de stock existant retirée (4 échecs), règle `grid_origin ≤ world_min` réintroduite (10 échecs), garde de cellule nulle retirée (erreurs runtime). Chaque mutation a été restaurée.
 
 Vérification complémentaire : `tests/fixtures/default_grid.gd` n'est pas exécuté ; sa vérification de parse n'a pas été refaite dans cette exécution (voir §5.2).
 
@@ -216,6 +216,7 @@ Vérification complémentaire : `tests/fixtures/default_grid.gd` n'est pas exéc
 - Godot 4.8 n'accepte pas les collections typées imbriquées (`Dictionary[int, Dictionary[int, float]]`). Les tests vérifient donc les types à l'exécution, sur le dictionnaire interne non typé (voir 03 §6).
 - `Vector3` est en float 32 bits : les bornes du monde sont donc limitées à cette plage, alors que `cell_size` est un float 64 bits.
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
+- Les `null` passés comme paramètres typés (`Array[Cell]`, `Dictionary[int, Dictionary]`) et les non-dictionnaires comme valeurs de ce dictionnaire sont refusés par le moteur avant la fonction : aucun `OpResult`, et le processus ne se termine pas. Ils ne sont pas testables sans bloquer le runner ; voir M1_In_Progress, point 16.
 - Les tests de reproductibilité (RNG Option 2) et de sauvegarde ne sont pas implémentés.
 - Pas de CI configurée.
 - Le seuil de neutralisation et les tolérances numériques ne sont pas fixés : les tests de valeurs proches du seuil restent bloqués.
