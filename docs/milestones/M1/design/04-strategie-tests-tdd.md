@@ -58,21 +58,20 @@ tests/
 ├── test_runner_main.gd         # runner officiel (SceneTree)
 ├── test_runner.gd              # runner alternatif, non utilisé par run_tests.ps1
 ├── test_harness.gd             # TestHarness : ok(), eq(), compteurs
-├── stubs/
-│   ├── substance.gd            # stub Substance
-│   ├── substance_registry.gd   # stub SubstanceRegistry (API différente du contrat 03)
-│   ├── metabolic_reaction.gd   # stub MetabolicReaction
-│   └── reaction_validator.gd   # stub ReactionValidator (retourne un bool, pas un OpResult)
 ├── fixtures/
-│   └── default_grid.gd         # fixture de grille : ne compile pas (voir §5.2)
+│   └── default_grid.gd         # fixture de grille : ne compile pas (voir §5.2), non chargée par les runners
 └── unit/
+    ├── core/test_op_result.gd
     ├── data/test_substances.gd
+    ├── data/test_substance_registry.gd
+    ├── data/test_metabolic_reaction.gd
+    ├── environment/test_environment_grid.gd
     └── validation/test_reaction_validator.gd
 ```
 
-Les fichiers `*.gd.uid` accompagnent chaque script. Les dossiers `tests/integration/`, `tests/scientific/` et les sous-dossiers `unit/metabolism/`, `unit/environment/`, `unit/movement/`, `unit/energy/` mentionnés dans une version antérieure n'existent pas.
+Les fichiers `*.gd.uid` accompagnent chaque script. Les dossiers `tests/integration/`, `tests/scientific/` et les sous-dossiers `unit/metabolism/`, `unit/movement/`, `unit/energy/` mentionnés dans une version antérieure n'existent pas.
 
-**Limite importante** : les stubs ne sont pas les composants réels. Les tests existants valident le comportement des stubs, pas les contrats des documents 02 et 03.
+**Depuis l'Implémentation 02** : tous les tests de `tests/unit/` s'exécutent sur les **classes de production** (`src/`). Les stubs (`tests/stubs/`) ont été retirés : leurs `class_name` entraient en conflit avec la production, et leurs API (retours `String` et `bool`) ne respectaient pas les contrats `OpResult` de 03 §1.1.
 
 ---
 
@@ -94,14 +93,18 @@ Les tests vérifient les exigences de conception (01, 02, 03, 05), pas l'implém
 
 ### 5.1 Tests implémentés et exécutés
 
-Exécution du 2026-12-28 (voir §7) : **2 suites, 19 assertions, 0 échec**.
+Exécution courante (voir §7) : **6 suites, 285 assertions, 0 échec**. Chaque suite est déclarée avec un nombre d'assertions exact ; le runner signale `INVALID` en cas d'écart.
 
-| Suite | Fichier | Assertions déclarées / enregistrées | Résultat | Ce qu'elle vérifie réellement |
-|-------|---------|-------------------------------------|----------|-------------------------------|
-| `TestSubstances` | `tests/unit/data/test_substances.gd` | 11 / 11 | PASS | Stub `Substance` (champs), stub `SubstanceRegistry` : `register` retourne une chaîne (`"OK"`, `"ID duplicate"`), `get_substance` (présent, absent, ID 0), `validate_reference`. |
-| `TestReactionValidator` | `tests/unit/validation/test_reaction_validator.gd` | 8 / 8 | PASS | Stub `ReactionValidator.validate` (retourne un `bool`) : réactif absent, produit absent, coefficient ≤ 0, coefficient NaN, coefficient infini, doublon de réactifs, doublon de produits, réaction valide. |
+| Suite | Fichier | Assertions déclarées / enregistrées | Résultat | Ce qu'elle vérifie |
+|-------|---------|-------------------------------------|----------|--------------------|
+| `TestOpResult` | `tests/unit/core/test_op_result.gd` | 21 / 21 | PASS | Statuts, catégories d'erreur, valeur nulle interdite en OK. |
+| `TestSubstances` | `tests/unit/data/test_substances.gd` | 19 / 19 | PASS | `Substance` : identifiant ≥ 1, nom non vide, unité `UQS`. |
+| `TestSubstanceRegistry` | `tests/unit/data/test_substance_registry.gd` | 37 / 37 | PASS | Registre : unicité, lecture par copie (encapsulation), substances inconnues. |
+| `TestMetabolicReaction` | `tests/unit/data/test_metabolic_reaction.gd` | 10 / 10 | PASS | Valeurs par défaut de `MetabolicReaction` (ΔG `ABSENT`, limites `NAN`). |
+| `TestReactionValidator` | `tests/unit/validation/test_reaction_validator.gd` | 111 / 111 | PASS | `ReactionValidator` (01 T-17, T-19) : structure, coefficients, doublons, substances inconnues, matrice ΔG complète (12 combinaisons), `fraction_recuperee`, `limite_debit` (0, positif, négatif, NaN, infini), solde net. |
+| `TestEnvironmentGrid` | `tests/unit/environment/test_environment_grid.gd` | 87 / 87 | PASS | `AquaticEnvironment` / `EnvironmentGrid` : géométrie (T-18), débordements float 64 bits, indexation position → `cell_id` (T-11, bornes semi-ouvertes, `world_max`), refus hors volume, renouvellement (addition, atomicité, taux invalides, débordement), invariants de stock (sans correction). |
 
-Ces suites ne couvrent pas les règles de validation complètes de 01 T-17 (ΔG, `fraction_recuperee` ∈ [0, 1], `limite_debit` ≥ 0, `conditions` vide, solde net nul avec énergie > 0, références au registre).
+Ces suites testent les classes de production, avec des données abstraites (identifiants 1, 2, 3, valeurs de test). Elles ne fixent aucune valeur biologique ni seuil de tolérance.
 
 ### 5.2 Tests présents mais non exécutés
 
@@ -159,7 +162,7 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source.
     - `reserves_max` d'un organisme différent de `config.reserves_max` : refus.
     - Fichier source non modifié, aucun `SimulationState` retourné.
 
-Autres tests à écrire, sans bloc dédié : validation complète de `ReactionValidator` (01 T-17), `cell_for_position` avec clamp et bornes (01 T-16, T-18), `MovementSystem.move` (01 T-05, T-16).
+Autres tests à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-16 ; le clamp aux bornes du monde relève de ce composant, 01 §10.3).
 
 ---
 
@@ -167,19 +170,22 @@ Autres tests à écrire, sans bloc dédié : validation complète de `ReactionVa
 
 | Exigence | Source | Test existant | Statut |
 |----------|--------|---------------|--------|
-| Unicité d'un identifiant de substance | 02 §6.1 ; 03 §2.A | `test_substances.gd` (stub) | Exécuté, sur le stub |
-| Création et valeurs initiales d'une substance | 02 §3.1 | `test_substances.gd` | Exécuté, sur le stub |
-| Coefficient > 0, NaN, infini | 01 T-17 ; 02 §6.1 | `test_reaction_validator.gd` (stub) | Exécuté, sur le stub |
-| Réaction sans réactif ni produit | 01 §5.1 | `test_reaction_validator.gd` (stub) | Exécuté, sur le stub |
-| Doublons intra-liste de réactifs et de produits | 02 §6.1 | `test_reaction_validator.gd` (stub) | Exécuté, sur le stub |
-| ΔG, `fraction_recuperee`, `limite_debit`, `conditions`, solde net | 01 T-17 ; 02 §6.1 | Aucun | À écrire |
-| Références inconnues (substances, cellules) | 01 T-19 ; 02 §8.2 | Aucun | À écrire |
-| Lecture de stock et neutralisation | 01 §9.3 ; 03 §2.C | Aucun | À écrire |
+| Unicité d'un identifiant de substance | 02 §6.1 ; 03 §2.A | `test_substance_registry.gd` | Exécuté |
+| Création et valeurs initiales d'une substance | 02 §3.1 | `test_substances.gd` | Exécuté |
+| Coefficient > 0, NaN, infini | 01 T-17 ; 02 §6.1 | `test_reaction_validator.gd` | Exécuté |
+| Réaction sans réactif ni produit | 01 §5.1 | `test_reaction_validator.gd` | Exécuté |
+| Doublons intra-liste de réactifs et de produits | 02 §6.1 | `test_reaction_validator.gd` | Exécuté |
+| ΔG (matrice complète), `fraction_recuperee`, `limite_debit`, `conditions`, solde net | 01 T-17 ; 02 §6.1 | `test_reaction_validator.gd` | Exécuté. Comportement `limite_debit = 0` côté moteur : voir ligne « Avancement maximal » |
+| Substances inconnues dans une réaction ; cellules hors grille | 01 T-19 ; 02 §8.2 | `test_reaction_validator.gd` ; `test_environment_grid.gd` (renouvellement) | Exécuté |
+| Géométrie de l'environnement, indexation position → cellule | 01 §9.1, T-11, T-18 | `test_environment_grid.gd` | Exécuté |
+| Invariants de stock (négatif, NaN, infini ; pas de correction) | 05 §5 | `test_environment_grid.gd` | Exécuté |
+| Lecture de stock et neutralisation | 01 §9.3 ; 03 §2.C | Aucun | Bloqué : seuil de tolérance non fixé (05 §13) |
+| Avancement maximal (`compute_xi_max`), `limite_debit = 0` | 03 §2.D ; 01 §5.2 | Aucun | À écrire avec `MetabolismEngine` (hors périmètre Implémentation 03) |
 | Allocation concurrente par `(cell_id, substance_id)` | 03 §2.E ; 05 §6 | Aucun | À écrire |
 | Réactifs multiples et stœchiométrie | 05 §6.4, §6.8 | Aucun | À écrire |
 | Avancement effectif unique par réaction | 03 §2.E ; 05 §6.4 | Aucun | À écrire |
 | Neutralisation et traçabilité | 01 §9.3, T-14 ; 03 §9.5 | Aucun | À écrire (bloqué par le seuil) |
-| Renouvellement | 05 §7.3 ; 03 §4 | Aucun | À écrire |
+| Renouvellement (addition, création de clé, taux invalides, débordement, atomicité) | 05 §7.3 ; 03 §4 | `test_environment_grid.gd` | Exécuté |
 | Bilan énergétique et mortalité | 01 T-02 à T-05 ; 03 §2.G | Aucun | À écrire |
 | Abandon atomique du cycle | 03 §1.1, §4 ; décision B | Aucun | À écrire |
 | Déterminisme (RNG Option 2) | 01 §12 ; 03 §2.I | Aucun | À écrire |
@@ -190,22 +196,25 @@ Autres tests à écrire, sans bloc dédié : validation complète de `ReactionVa
 
 ## 7. Résultats d'exécution
 
-Exécution réelle, 2026-12-28, sur le dépôt `D:\godot\aimergent` (branche `main`).
+Dernière exécution documentée : Implémentation 03, sur le dépôt `D:\godot\aimergent` (branche `main`), avant commit.
 
 - **Commande** : `powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1 -GodotExe "D:\godot\Godot_v4.8-stable_win64_console.exe"`
+- **Deuxième runner** : `Godot_v4.8-stable_win64_console.exe --headless --path D:/godot/aimergent --script res://tests/test_runner.gd`
 - **Version Godot** : `4.8.stable.official.6b1d9928d`
-- **Code de sortie** : `0`
-- **Suites** : `TestSubstances` PASS (11 assertions) ; `TestReactionValidator` PASS (8 assertions).
-- **Totaux** : 19 assertions réussies, 0 échec, 0 test invalide.
-- **Sortie** : message final « Tous les tests ont réussi. » ; aucune ligne d'erreur ni d'avertissement dans la sortie du runner.
+- **Code de sortie** : `0` (les deux runners)
+- **Totaux** : 285 assertions réussies, 0 échec, 0 test invalide.
+- **Sortie** : aucune ligne d'erreur ni d'avertissement.
+- **Contrôle de sensibilité** (`TestEnvironmentGrid`) : désactivation de la couverture de grille (2 échecs), élargissement de la borne haute d'indexation (1 échec), acceptation des stocks négatifs (2 échecs). Chaque mutation a été restaurée.
 
-Vérification complémentaire : chargement de `tests/fixtures/default_grid.gd` avec `--check-only` : erreurs de parse (voir §5.2).
+Vérification complémentaire : `tests/fixtures/default_grid.gd` n'est pas exécuté ; sa vérification de parse n'a pas été refaite dans cette exécution (voir §5.2).
 
 ---
 
 ## 8. Limites
 
-- Les deux suites existantes testent des **stubs**, dont l'API diffère des contrats 03 (retours `String` et `bool` au lieu de `OpResult`). Leur succès ne prouve pas la conformité des composants réels.
+- Les suites testent les classes de production, mais avec des données abstraites : elles vérifient la conformité aux règles de conception, pas la pertinence biologique des valeurs.
+- Godot 4.8 n'accepte pas les collections typées imbriquées (`Dictionary[int, Dictionary[int, float]]`). Les tests vérifient donc les types à l'exécution, sur le dictionnaire interne non typé (voir 03 §6).
+- `Vector3` est en float 32 bits : les bornes du monde sont donc limitées à cette plage, alors que `cell_size` est un float 64 bits.
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
 - Les tests de reproductibilité (RNG Option 2) et de sauvegarde ne sont pas implémentés.
 - Pas de CI configurée.

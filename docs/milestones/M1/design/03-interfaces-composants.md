@@ -86,9 +86,9 @@ Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Localiser les positions, lire les stocks par la politique de tolérance, et être le **seul** composant qui écrit `Cell.substances`. |
-| **Données reçues** | `grid: Environment` (géométrie), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell`, `produced_by_cell`, `renewal_rates`. |
+| **Données reçues** | `grid: AquaticEnvironment` (géométrie ; nommée ainsi car `Environment` est une classe native de Godot 4), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell`, `produced_by_cell`, `renewal_rates`. |
 | **Données retournées** | `OpResult` : `int` (`cell_for_position`), `StockReading` (`read_stock`), `OK_EMPTY` (écritures réussies). |
-| **Dépendances autorisées** | `Environment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration et restauration, 02 §6.1 et §8.2). |
+| **Dépendances autorisées** | `AquaticEnvironment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration et restauration, 02 §6.1 et §8.2). |
 | **Dépendances interdites** | Conserver les produits comme disponibles dans le même cycle ; calculer des allocations ; appliquer un seuil propre. |
 | **Opérations** | Toutes statiques (aucun état interne) : `cell_for_position`, `read_stock`, `commit_reactions`, `apply_renewal`, `verify_invariants` (§6). |
 | **Effets de bord** | `commit_reactions` et `apply_renewal` ne modifient que les cellules de `next` ; calcul complet des nouvelles valeurs, validation, puis écriture. En cas d'erreur, aucune cellule n'est modifiée. |
@@ -109,6 +109,13 @@ Propriétés garanties :
 - elle n'entre dans aucune demande réactionnelle (les demandes sont calculées avec `exploitable`) ;
 - `read_stock` ne modifie aucun stock et ne cumule rien : la neutralisation est recalculée à chaque cycle à partir du stock courant (01 §9.3, T-14) ;
 - le bilan matière de `commit_reactions` utilise `stock_real`, les consommations et les productions effectives (ξ > 0).
+
+**Écarts d'implémentation (Implémentation 03, à valider)** :
+1. **Nom de classe** : `AquaticEnvironment` au lieu de `Environment` (02 §3.5, 03 §2.C, 05). `Environment` est une classe native de Godot 4 : la déclarer en `class_name` masquerait la classe native. Ce nom doit être repris dans 02 §3.5 et §3.6 lors de leur prochaine révision.
+2. **Collections imbriquées** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Même contrainte pour les signatures `commit_reactions` et `compute_productions`, à traiter lors de leur implémentation.
+3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
+4. **Débordements** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float 64 bits par composante. `Vector3` étant en float 32 bits, un calcul fait dans `Vector3` détecterait un débordement trop tôt.
+5. **Non implémentées** : `read_stock` et `commit_reactions`, bloquées par le seuil de tolérance (05 §13, 01 §9.3) et par l'allocation.
 
 ### D. MetabolismEngine
 
@@ -368,11 +375,12 @@ func validate(reaction: MetabolicReaction, registry: SubstanceRegistry) -> OpRes
 func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegistry) -> OpResult   # OK_EMPTY si toutes valides et reaction_id uniques
 
 # EnvironmentGrid (fonctions statiques)
-static func cell_for_position(p: Vector3, grid: Environment) -> OpResult          # value : int
-static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur)
-static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary[int, float]], produced_by_cell: Dictionary[int, Dictionary[int, float]]) -> OpResult
-static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary[int, float]]) -> OpResult
-static func verify_invariants(cells: Array[Cell]) -> OpResult
+static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
+static func cell_for_position(p: Vector3, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
+static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ : seuil non fixé
+static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
+static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique
+static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
 
 # MetabolismEngine
 func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> OpResult                              # value : float

@@ -1,8 +1,8 @@
 # AIMERGENT — CONCEPTION ET SUIVI M1
 
-**Date** : 2026-12-30 (dernière mise à jour : Implémentation 02)
-**Étape** : Implémentation 02 — `MetabolicReaction` et `ReactionValidator` (après l'Implémentation 01 : `Substance`, `SubstanceRegistry`, `OpResult`). La conception reste harmonisée ; la validation finale appartient à l'utilisateur.
-**Implémentation** : **démarrée**. Le code de production des Implémentations 01 et 02 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
+**Date** : 2026-12-30 (dernière mise à jour : Implémentation 03)
+**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` et `commit_reactions` restent bloqués par la politique de tolérance. Rien n'est commité ni poussé.
+**Implémentation** : **démarrée**. Le code de production des Implémentations 01, 02 et 03 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
 
 ---
 
@@ -53,7 +53,7 @@ Légende des statuts de conception : **validée** (décision ou document validé
 | 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
 | 7 | Mortalité et asphyxie | Mortalité énergétique **validée** (01 §6.5, T-03). **Décision ouverte** pour l'asphyxie : périmètre et seuil non arbitrés (hors moteur générique). | Non commencée | Aucun | Mortalité énergétique (04 §5.3) ; asphyxie après décision |
 | 8 | Déterminisme et sauvegarde | Décisions **A, C, D** et RNG Option 2 **validées** ; format JSON v1 et contrats de restauration **prêts pour validation** (02 §7–§8) | Non commencée | Aucun | Déterminisme, sauvegarde autonome, restauration invalide (04 §5.3) |
-| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **5 suites, 198 assertions, PASS**, toutes sur les classes de production (Implémentation 01 et 02) | Voir 04 §5.3 et §6 |
+| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **6 suites, 285 assertions, PASS**, toutes sur les classes de production (Implémentations 01 à 03) | Voir 04 §5.1 et §6 |
 | 10 | Visualisation Godot | **Non conçue** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 | 11 | Benchmark | **Non conçu** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 
@@ -117,15 +117,25 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 ---
 
+## 3 quater. Implémentation 03 — Environnement : géométrie, indexation, renouvellement, invariants
+
+- **Périmètre implémenté** : `AquaticEnvironment` (`src/data/aquatic_environment.gd`), `Cell` (`src/data/cell.gd`), `EnvironmentGrid` (`src/environment/environment_grid.gd`) avec `validate_geometry`, `cell_for_position`, `apply_renewal`, `verify_invariants`.
+- **Hors périmètre (bloqué)** : `read_stock` et `commit_reactions`. Ils dépendent du seuil de neutralisation, non fixé (section 5, point 1), et pour `commit_reactions` de l'allocation.
+- **Écarts avec la conception** (à valider) : nom `AquaticEnvironment` au lieu de `Environment` (point 12) ; dictionnaires internes non typés, car Godot 4.8 refuse les collections typées imbriquées (point 13).
+- **Contrôle de sensibilité** : couverture de grille désactivée (2 échecs), borne haute d'indexation élargie (1 échec), stocks négatifs acceptés (2 échecs). Restaurés.
+- **Validation technique** : runner officiel et second runner à 285 assertions, 0 échec, code 0 ; `--check-only` sans avertissement.
+- **Aucun commit ni push** : en attente de revue.
+
+---
+
 ## 4. Tests
 
-- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37), `TestMetabolicReaction` (10), `TestReactionValidator` (96), soit 198 assertions, toutes sur les classes de production.
+- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0 ; second runner également à 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37), `TestMetabolicReaction` (10), `TestReactionValidator` (111), `TestEnvironmentGrid` (87), soit 285 assertions, toutes sur les classes de production.
 - **Stubs retirés** : `tests/stubs/substance.gd` et `tests/stubs/substance_registry.gd` (Implémentation 01) ; `tests/stubs/metabolic_reaction.gd` et `tests/stubs/reaction_validator.gd` (Implémentation 02). Leurs `class_name` entraient en conflit avec la production, et leurs API retournaient des `String`/`bool`, non conformes à 03 §1.1.
 - **Note de procédure** : après ajout de `class_name`, `godot --headless --path <projet> --import` reconstruit le cache de classes. Sans cela, les scripts de test ne résolvent pas les nouvelles classes.
 - **Tests présents mais non exécutés** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8).
-- **Tests à écrire** : voir `design/04-strategie-tests-tdd.md` §5.3 (dix blocs, dont allocation concurrente, neutralisation, renouvellement, bilan énergétique, abandon atomique, déterminisme, sauvegarde autonome et restauration invalide).
-
-Aucun de ces tests à écrire n'est déclaré existant.
+- **Tests à écrire** : voir `design/04-strategie-tests-tdd.md` §6 (matrice de couverture) : allocation concurrente, neutralisation, bilan énergétique, abandon atomique du cycle, déterminisme, sauvegarde autonome et restauration invalide.
+- **Note de procédure (Implémentation 03)** : les `Vector3` de Godot sont en float 32 bits ; les contrôles de débordement de la grille se font en float 64 bits (voir `design/03` §6).
 
 ---
 
@@ -135,21 +145,23 @@ Aucun de ces tests à écrire n'est déclaré existant.
 2. **Asphyxie** (sujet 7) : périmètre M1 et seuil de mortalité associé non arbitrés.
 3. **Catégorie d'erreur d'une référence de réaction inconnue** : `INVALID_CONFIG` retenu (catégorie existante). Aucune catégorie `UNKNOWN_REACTION` n'a été ajoutée ; à confirmer (03 §10.11).
 4. **Dérivation des identifiants RNG** : fonction de dérivation non fixée, à documenter à l'implémentation (01 §12, 03 §2.I).
-5. **Type de `SimulationConfig.grid`** : `Environment`, dont `cells` reste vide en configuration. Un type de géométrie distinct serait préférable ; non bloquant (03 §10.8).
+5. **Type de `SimulationConfig.grid`** : `AquaticEnvironment` (renommée, voir point 12), dont `cells` reste vide en configuration. Un type de géométrie distinct serait préférable ; non bloquant (03 §10.8).
 6. **Nomenclature des réserves** : `reserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Pré-existant dans 01 (lecture seule) ; 03 utilise `reserves_debut`.
 7. **Mécanisme `OpResult` / `try(r)` en GDScript** : **partiellement tranché** par l'Implémentation 01. `OpResult` est implémenté (`src/core/op_result.gd`) avec fabriques `ok`, `ok_empty`, `error`. La propagation se fait par `if r.is_error(): return r` ; aucun helper `try` n'a été ajouté (03 §10.10). À confirmer par validation humaine.
 8. **Écarts numériques d'opération** : 01 §9.3 demande de les tracer séparément des neutralisations. Lieu et format de cette trace à décider (03 §10.7).
 9. **Type ΔG « absent » (Implémentation 02)** : **tranché (D1)**. `ABSENT` ajouté à `DeltaGType` comme défaut ; 02 §3.2 mis à jour.
 10. **Signature de `validate` / `validate_all`** : **tranché (D2)**. Registre en argument, conforme à 03 §2.B et §6 (03 §6 mis à jour).
-11. **Sémantique de `limite_debit = 0`** : **tranché (D3)**. `0` = xi_max = 0 ; 02 §3.2 corrigé.
+11. **Sémantique de `limite_debit = 0`** : **tranché (D3)**. `0` = xi_max = 0 ; 02 §3.2 corrigé. Le comportement effectif reste à tester avec `compute_xi_max` (MetabolismEngine, non implémenté).
+12. **Nom de la classe de l'environnement (Implémentation 03)** : `AquaticEnvironment` au lieu de `Environment`, car `Environment` est une classe native de Godot 4 qui ne peut pas servir de `class_name`. **À reporter dans 02 §3.5 et §3.6** (02 non modifié dans cette mission) ; décision à confirmer.
+13. **Collections typées imbriquées (Implémentation 03)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]`. Le conteneur externe est typé, le dictionnaire interne est non typé avec vérification à l'exécution. S'applique aussi à `commit_reactions` et `compute_productions` (03 §6). **À confirmer** : c'est un écart avec 03 §6.
 
 ---
 
 ## 6. Points bloquants
 
 - **Validation documentaire** : aucun point bloquant. Les décisions nécessaires sont tranchées (A, B, C, D).
-- **Implémentation** : le point 1 de la section 5 (tolérances) bloque l'implémentation de `EnvironmentGrid.read_stock` et de ses tests.
-- **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Hors périmètre de cette mission (aucun code de test modifié) ; à corriger avant son utilisation.
+- **Implémentation** : le point 1 de la section 5 (tolérances) bloque `EnvironmentGrid.read_stock`, `EnvironmentGrid.commit_reactions` (qui dépend de l'allocation et du même seuil) et leurs tests.
+- **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Non chargé par les runners, non modifié dans cette mission ; à corriger ou supprimer avant son utilisation.
 
 ---
 
@@ -166,8 +178,9 @@ Ces décisions sont **validées par l'utilisateur** : elles ne sont pas des prop
 
 ## 8. Prochaines étapes
 
-1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi.
-2. Décision sur les tolérances numériques (section 5, point 1), puis sur l'asphyxie (point 2).
+1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi, et validation de l'Implémentation 03 (points 12 et 13 de la section 5).
+2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `read_stock` et `commit_reactions`, puis sur l'asphyxie (point 2).
+3. Répercuter le nom `AquaticEnvironment` et les collections imbriquées dans 02 (§3.5, §3.6) après validation.
 3. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
 4. Mesures de performance (sujet 11) une fois le socle fonctionnel.
 
