@@ -141,8 +141,8 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests
    - Valeurs proches du seuil : bloqué tant que le seuil n'est pas fixé (`M1_In_Progress.md`, point 1 des décisions ouvertes).
 5. **Renouvellement** (05 §7.3, 03 §4 phase 5) : une partie est déjà couverte en float32 (`test_environment_grid.gd`, §6).
    - Appliqué après les réactions, une seule fois par cycle.
-   - Taux nul : aucun changement. Taux positif : le stock augmente exactement du taux.
-   - Résultat non fini : erreur `NUMERIC_OVERFLOW`, aucune saturation.
+   - Taux nul : aucun changement.
+   - Taux positif : le stock évolue selon l'addition float64 définie par le contrat numérique. Le résultat doit rester fini ; tout débordement provoque une erreur `NUMERIC_OVERFLOW`, sans saturation ni publication d'un état partiel.
    - Cellule ou substance inconnue : erreur de validation.
 6. **Bilan énergétique** (01 T-02 à T-05 ; 03 §2.G) **[bloqué : `EnergySystem` non implémenté]**
    - `reserves = clamp(reserves_debut + gain − dépense, 0, reserves_max)`, appliqué une seule fois.
@@ -177,13 +177,17 @@ Autre test à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-16 
 Tests à écrire pour la structure `Vec3d` (nom de travail, 03 §10.16) et les fonctions géométriques de `AquaticEnvironment` et `EnvironmentGrid`. Ils ne dépendent d'aucun composant absent, sauf mention contraire.
 
 - **Structure `Vec3d`** : composantes `x`, `y`, `z` en `float` (float64) ; constructeur et accès ; égalité composante par composante, sans tolérance.
-- **Opérations et produit scalaire** : addition, soustraction, multiplication par un scalaire ; produit scalaire exact sur des entrées représentables exactement.
+- **Opérations et produit scalaire** : addition, soustraction et multiplication par un scalaire ; produit scalaire testé sur des cas dont le résultat mathématique est lui-même exactement représentable en float64. Ces tests ne supposent pas que tout produit scalaire soit exact pour des opérandes représentables.
 - **Distance et normalisation** : distance = `sqrt` de la somme des carrés (0 pour deux points identiques ; cas à coordonnées négatives) ; normalisation `d / sqrt(d·d)`, avec rejet du vecteur nul ou non fini. La catégorie de ce rejet hors RNG n'est pas arbitrée (§8). `RNG_INVALID` est réservé au tirage RNG (01 §10.2, Cas B).
 - **Clamp** : composante par composante, bornes inclusives `[world_min, world_max]`.
 - **Coordonnées négatives** : indexation et clamp avec `world_min` négatif (cas déjà présent dans `TestEnvironmentGrid`, à réécrire en float64).
 - **Grandes magnitudes** : valeurs finies proches de la limite float64 ; débordement intermédiaire détecté (`NUMERIC_OVERFLOW`), sans valeur de substitution.
 - **Frontières de cellules** : intervalles semi-ouverts `[origin + k·cell_size, origin + (k+1)·cell_size[`, dernière cellule absorbant `world_max` (01 §9.1 ; T-11).
-- **Couverture stricte** : `grid_origin + grid_dims·cell_size ≥ world_max` composante par composante, comparaison stricte sur les valeurs float64 représentées (D4), **aucun epsilon**. Un écart de 1 ULP float64 au-dessus de la couverture est rejeté ; un cas égal est accepté. Ces cas remplacent les cas float32 de la note C1.
+- **Couverture stricte** : `grid_origin + grid_dims × cell_size ≥ world_max` composante par composante, comparaison stricte sur les valeurs float64 représentées (D4), sans epsilon.
+  - Une couverture exactement égale à `world_max` est acceptée.
+  - Une couverture inférieure à `world_max`, même d'un seul ULP float64, est rejetée.
+  - Une couverture supérieure à `world_max`, même d'un seul ULP float64, est acceptée.
+  - Ces cas remplacent les cas float32 de la note C1.
 - **Origine et absence de tolérance** : `grid_origin == world_min`, égalité stricte sur chaque composante ; un écart représentable (par exemple `1e-6`) est rejeté. Aucun seuil géométrique implicite.
 - **Frontières Godot** : les conversions explicites `Vec3d` → `Vector3` font l'objet de tests dédiés, qui vérifient que la valeur de référence float64 n'est jamais remplacée. **[bloqué : frontière non spécifiée précisément, 03 §10.14]**
 
@@ -445,7 +449,7 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
 - Les `null` passés comme paramètres typés (`Array[Cell]`, `Dictionary[int, Dictionary]`) et les non-dictionnaires comme valeurs de ce dictionnaire sont refusés par le moteur avant la fonction : aucun `OpResult`, et le processus ne se termine pas. Ils ne sont pas testables sans bloquer le runner ; voir `M1_In_Progress.md`, point 16.
 - **Reproductibilité et sauvegarde** : aucun test ne les couvre à ce jour ; aucune garantie multiplateforme n'est affirmée (§5.3.E, §5.3.F).
-- Tolérances non fixées (`ε_dir`, seuil τ, tolérances numériques) : les tests qui en dépendent restent bloqués (§8).
+- Paramètres de tolérance ou de seuil non fixés : `ε_dir` pour la validation des directions et `τ` pour la neutralisation restent des arbitrages ouverts (§8). Toute tolérance éventuelle dans un autre domaine doit être définie par le contrat propre à ce domaine. Aucune tolérance géométrique implicite n'est autorisée par le contrat numérique float64.
 
 ---
 
