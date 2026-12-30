@@ -364,8 +364,8 @@ func get_substance(substance_id: int) -> Substance            # requête : null 
 func is_declared(substance_id: int) -> bool                   # requête
 
 # ReactionValidator
-func validate(reaction: MetabolicReaction) -> OpResult        # OK_EMPTY si valide
-func validate_all(reactions: Array[MetabolicReaction]) -> OpResult
+func validate(reaction: MetabolicReaction, registry: SubstanceRegistry) -> OpResult        # OK_EMPTY si valide ; registre requis pour T-19
+func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegistry) -> OpResult   # OK_EMPTY si toutes valides et reaction_id uniques
 
 # EnvironmentGrid (fonctions statiques)
 static func cell_for_position(p: Vector3, grid: Environment) -> OpResult          # value : int

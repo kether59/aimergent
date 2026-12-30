@@ -177,7 +177,15 @@ func run_test(t: TestHarness) -> void:
 
 	var zero_limit: MetabolicReaction = _make_reaction()
 	zero_limit.limite_debit = 0.0
-	_expect_ok(t, validator.validate(zero_limit, registry), "limite de débit 0 acceptée")
+	_expect_ok(t, validator.validate(zero_limit, registry), "limite de débit 0 acceptée (réaction ne pouvant pas progresser, xi_max = 0)")
+
+	var positive_limit: MetabolicReaction = _make_reaction()
+	positive_limit.limite_debit = 3.5
+	_expect_ok(t, validator.validate(positive_limit, registry), "limite de débit > 0 acceptée (réaction potentiellement réalisable)")
+
+	var infinite_limit: MetabolicReaction = _make_reaction()
+	infinite_limit.limite_debit = INF
+	_expect_error(t, validator.validate(infinite_limit, registry), OpResult.ErrorCategory.INVALID_VALUE, "limite de débit infinie rejetée (pas de débit illimité en M1)")
 
 	# --- Paramètres jamais renseignés : refus (aucune valeur par défaut injectée) ---
 	var unset: MetabolicReaction = MetabolicReaction.new(10)
@@ -267,6 +275,26 @@ func run_test(t: TestHarness) -> void:
 	dg_nan.delta_g_type = MetabolicReaction.DeltaGType.STANDARD_BIOCHEMICAL
 	_expect_error(t, validator.validate(dg_nan, registry), OpResult.ErrorCategory.INVALID_VALUE, "ΔG NaN : rejeté")
 
+	# --- Matrice T-17 complète : toutes les combinaisons (has_delta_g, delta_g_type, delta_g_conditions) ---
+	# ACCEPTÉ uniquement pour : (absent, ABSENT, vide), (présent, STANDARD, vide), (présent, CONDITIONAL, renseigné).
+	# Énergie attribuée > 0 et ΔG = -5.0 quand présent : le signe est alors conforme pour CONDITIONAL.
+	var dg_flags: Array = [false, true]
+	var dg_types: Array = [MetabolicReaction.DeltaGType.ABSENT, MetabolicReaction.DeltaGType.STANDARD_BIOCHEMICAL, MetabolicReaction.DeltaGType.CONDITIONAL]
+	var dg_texts: Array = ["", "conditions décrites"]
+	for has_dg in dg_flags:
+		for dg_type in dg_types:
+			for text in dg_texts:
+				var combo: MetabolicReaction = _make_reaction()
+				combo.has_delta_g_reaction = has_dg
+				combo.delta_g_reaction = -5.0 if has_dg else 0.0
+				combo.delta_g_type = dg_type
+				combo.delta_g_conditions = text
+				var expected_ok: bool = (not has_dg and dg_type == MetabolicReaction.DeltaGType.ABSENT and text == "") \
+					or (has_dg and dg_type == MetabolicReaction.DeltaGType.STANDARD_BIOCHEMICAL and text == "") \
+					or (has_dg and dg_type == MetabolicReaction.DeltaGType.CONDITIONAL and text != "")
+				var accepted: bool = not validator.validate(combo, registry).is_error()
+				t.eq(accepted, expected_ok, "matrice ΔG : présence=%s, type=%d, conditions=%s" % [has_dg, dg_type, text])
+
 	# --- Conditions de fonctionnement : liste vide obligatoire en M1 ---
 	var conditions_set: MetabolicReaction = _make_reaction()
 	conditions_set.conditions.append("condition quelconque")
@@ -344,4 +372,4 @@ func _expect_ok(t: TestHarness, result: OpResult, label: String) -> void:
 
 
 func expected_assertions() -> int:
-	return 96
+	return 111

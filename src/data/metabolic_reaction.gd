@@ -9,12 +9,14 @@
 #   - Valeurs numériques requises (energie_attribuee_par_UR, fraction_recuperee, limite_debit) :
 #     initialisées à NAN. Une valeur jamais renseignée est donc refusée par le validateur,
 #     sans valeur par défaut plausible injectée (02 §8.1).
-#   - delta_g_type : ABSENT par défaut. Nécessaire pour distinguer « type absent » de
-#     « STANDARD_BIOCHEMICAL renseigné » (matrice T-17, 01 §13.1.1). Cette valeur est un
-#     ajout à l'enum de 02 §3.2 : écart signalé pour validation humaine.
-#   - limite_debit : 0 signifie « la réaction ne peut pas avancer » (01 §5.2, 02 §5.5).
-#     02 §3.2 indique le contraire (« 0 = pas de plafond ») : contradiction signalée, non tranchée
-#     par ce composant, qui se limite à vérifier limite_debit ≥ 0.
+#   - delta_g_type : ABSENT par défaut (décision 1). Contrat :
+#       has_delta_g_reaction == false -> delta_g_type == ABSENT et delta_g_conditions absentes ;
+#       has_delta_g_reaction == true  -> delta_g_type == STANDARD_BIOCHEMICAL ou CONDITIONAL.
+#     Valeur ABSENT ajoutée à l'enum de 02 §3.2 (contrat mis à jour dans 02 §3.2).
+#   - limite_debit (décision 3) : UR/cycle, fini, ≥ 0.
+#       0 : la réaction ne peut pas progresser pendant le cycle (xi_max = 0, 03 §2.D) ;
+#       > 0 : réaction potentiellement réalisable ; < 0 ou non fini : configuration invalide.
+#     Aucune valeur infinie et aucun débit illimité en M1.
 
 class_name MetabolicReaction
 extends RefCounted

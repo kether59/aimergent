@@ -53,7 +53,7 @@ Légende des statuts de conception : **validée** (décision ou document validé
 | 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
 | 7 | Mortalité et asphyxie | Mortalité énergétique **validée** (01 §6.5, T-03). **Décision ouverte** pour l'asphyxie : périmètre et seuil non arbitrés (hors moteur générique). | Non commencée | Aucun | Mortalité énergétique (04 §5.3) ; asphyxie après décision |
 | 8 | Déterminisme et sauvegarde | Décisions **A, C, D** et RNG Option 2 **validées** ; format JSON v1 et contrats de restauration **prêts pour validation** (02 §7–§8) | Non commencée | Aucun | Déterminisme, sauvegarde autonome, restauration invalide (04 §5.3) |
-| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **5 suites, 183 assertions, PASS**, toutes sur les classes de production (Implémentation 01 et 02) | Voir 04 §5.3 et §6 |
+| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **5 suites, 198 assertions, PASS**, toutes sur les classes de production (Implémentation 01 et 02) | Voir 04 §5.3 et §6 |
 | 10 | Visualisation Godot | **Non conçue** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 | 11 | Benchmark | **Non conçu** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 
@@ -96,31 +96,30 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 | Composant | Fichier | Implémenté | Testé | Validé techniquement |
 |-----------|---------|------------|-------|----------------------|
 | `MetabolicReaction` | `src/data/metabolic_reaction.gd` | Oui (données seules, sans calcul) | `TestMetabolicReaction` : 10 assertions, PASS | Oui |
-| `ReactionValidator` | `src/validation/reaction_validator.gd` | Oui : `validate(reaction, registry)`, `validate_all(reactions, registry)` | `TestReactionValidator` : 96 assertions, PASS | Oui |
+| `ReactionValidator` | `src/validation/reaction_validator.gd` | Oui : `validate(reaction, registry)`, `validate_all(reactions, registry)` | `TestReactionValidator` : 111 assertions, PASS | Oui |
 
 - **Implémenté** : les deux composants ci-dessus. Remplacement des stubs `tests/stubs/metabolic_reaction.gd` et `tests/stubs/reaction_validator.gd` (retirés).
 - **Règles de validation implémentées** (01 §5.1, T-17, T-19 ; 02 §6.1) : au moins un réactif et un produit ; entrées `[substance_id, coefficient]` bien formées ; `substance_id` entier ; coefficients numériques, finis, strictement positifs ; pas de doublon intra-liste ; substances déclarées dans le registre (`UNKNOWN_SUBSTANCE`) ; chevauchement réactif/produit autorisé ; rejet si tous les soldes nets sont nuls avec `energie_attribuee_par_UR > 0` ; `energie_attribuee_par_UR ≥ 0` finie ; `fraction_recuperee ∈ [0, 1]` finie ; `limite_debit ≥ 0` finie ; matrice ΔG complète (présence, type, conditions, signe strict pour CONDITIONAL avec énergie > 0) ; `conditions` vide en M1 ; unicité des `reaction_id` dans `validate_all`. Registre nul et réaction nulle refusés.
 - **Catégories utilisées** : `INVALID_VALUE`, `INVALID_TYPE`, `INVALID_CONFIG`, `UNKNOWN_SUBSTANCE`. Aucune catégorie ajoutée.
-- **Choix d'implémentation** (à valider) :
+- **Décisions de conception appliquées** (arbitrage post-implémentation 02) :
+  - **D1 — ΔG** : `DeltaGType` contient `ABSENT` (défaut), `STANDARD_BIOCHEMICAL`, `CONDITIONAL`. Contrat : `has_delta_g_reaction == false` ⇒ type `ABSENT` et conditions absentes ; `has_delta_g_reaction == true` ⇒ type `STANDARD_BIOCHEMICAL` ou `CONDITIONAL`. Matrice T-17 testée en exhaustivité (2 présences × 3 types × 2 états de conditions = 12 combinaisons). 02 §3.2, §4 et le tableau de 02 §3.2 mis à jour.
+  - **D2 — Signatures** : `validate(reaction, registry)` et `validate_all(reactions, registry)`, conformes à 03 §2.B et §6 (03 §6 mis à jour).
+  - **D3 — `limite_debit`** : `0` = la réaction ne peut pas progresser (xi_max = 0, 03 §2.D) ; `> 0` = potentiellement réalisable ; `< 0` ou non fini = invalide. Aucun débit illimité. La formulation contradictoire de 02 §3.2 est corrigée ; 02 §4 aussi.
+- **Choix d'implémentation** :
   - valeurs numériques requises initialisées à `NAN` : une valeur jamais renseignée est refusée, sans valeur par défaut injectée (02 §8.1) ;
-  - `delta_g_type` : valeur `ABSENT` ajoutée à l'enum, par défaut (voir écart 1 ci-dessous) ;
   - soldes nets comparés exactement à 0.0 (un seuil de tolérance UQS n'est pas fixé, §5 point 1) ;
   - `validate_all([])` retourne `OK_EMPTY` ;
   - `conditions` et `delta_g_conditions` : une chaîne ne contenant que des espaces est traitée comme vide.
-- **Contrôle de sensibilité** : quatre contrôles essentiels désactivés un par un (solde net, type ΔG absent, doublon de substance, coefficient NaN/INF). Chaque désactivation fait échouer les tests (2, 2, 4 et 4 échecs) ; le code a été restauré, et aucune mutation ne subsiste (`grep "false and"` vide).
-- **Validé techniquement** : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 183 assertions, 0 échec, code 0 ; second runner `test_runner.gd` : 183 assertions, code 0 ; parsing `--check-only` des deux nouveaux scripts : code 0, aucun avertissement.
-- **Écarts et ambiguïtés détectés** (à trancher en revue) :
-  1. **Type ΔG « absent »** : la matrice T-17 distingue « type absent » de « `STANDARD_BIOCHEMICAL` renseigné », mais l'enum de 02 §3.2 n'a que deux valeurs, avec `STANDARD_BIOCHEMICAL` comme défaut. Choix : ajout de `ABSENT` comme valeur par défaut. Écart par rapport à 02 §3.2.
-  2. **Signature de `validate`** : 03 §6 ne prend que `reaction`, alors que 03 §2.B donne `SubstanceRegistry` comme dépendance et que la mission demande `validate(reaction, registry)`. Choix : registre en argument. 03 §6 devra être aligné.
-  3. **Sémantique de `limite_debit = 0`** : 02 §3.2 dit « 0 signifie pas de plafond », alors que 01 §5.2 et 02 §5.5 disent que 0 empêche l'avancement. Choix : validation de `≥ 0` seulement, sans trancher la sémantique (à traiter au moteur).
-- **En attente** : validation humaine des trois écarts ci-dessus et des choix. Aucun commit ni push n'a été effectué pour cette implémentation.
+- **Contrôle de sensibilité** (arbitrage) : quatre contrôles essentiels désactivés un par un lors de l'Implémentation 02 (solde net, type ΔG absent, doublon de substance, coefficient NaN/INF) : 2, 2, 4 et 4 échecs. Pour l'arbitrage, trois nouvelles règles sont vérifiées par la même méthode (voir rapport de mission).
+- **Validé techniquement** (arbitrage) : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 198 assertions, 0 échec, code 0 ; second runner `test_runner.gd` : 198 assertions, code 0 ; parsing `--check-only` des scripts modifiés : aucun avertissement.
+- **Écarts 1 à 3 de l'Implémentation 02** : tranchés (décisions D1 à D3 ci-dessus). Aucun commit ni push n'a été effectué : l'autorisation est en attente de la revue technique.
 - **Non implémenté** (hors périmètre) : tout calcul métabolique (avancement, demandes, énergie), `MetabolismEngine`, `ResourceAllocator`, `EnvironmentGrid`, `SimulationEngine`, ΔG évalué par le moteur (jamais en M1 : 01 §5.1.1).
 
 ---
 
 ## 4. Tests
 
-- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37), `TestMetabolicReaction` (10), `TestReactionValidator` (96), soit 183 assertions, toutes sur les classes de production.
+- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37), `TestMetabolicReaction` (10), `TestReactionValidator` (96), soit 198 assertions, toutes sur les classes de production.
 - **Stubs retirés** : `tests/stubs/substance.gd` et `tests/stubs/substance_registry.gd` (Implémentation 01) ; `tests/stubs/metabolic_reaction.gd` et `tests/stubs/reaction_validator.gd` (Implémentation 02). Leurs `class_name` entraient en conflit avec la production, et leurs API retournaient des `String`/`bool`, non conformes à 03 §1.1.
 - **Note de procédure** : après ajout de `class_name`, `godot --headless --path <projet> --import` reconstruit le cache de classes. Sans cela, les scripts de test ne résolvent pas les nouvelles classes.
 - **Tests présents mais non exécutés** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8).
@@ -140,9 +139,9 @@ Aucun de ces tests à écrire n'est déclaré existant.
 6. **Nomenclature des réserves** : `reserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Pré-existant dans 01 (lecture seule) ; 03 utilise `reserves_debut`.
 7. **Mécanisme `OpResult` / `try(r)` en GDScript** : **partiellement tranché** par l'Implémentation 01. `OpResult` est implémenté (`src/core/op_result.gd`) avec fabriques `ok`, `ok_empty`, `error`. La propagation se fait par `if r.is_error(): return r` ; aucun helper `try` n'a été ajouté (03 §10.10). À confirmer par validation humaine.
 8. **Écarts numériques d'opération** : 01 §9.3 demande de les tracer séparément des neutralisations. Lieu et format de cette trace à décider (03 §10.7).
-9. **Type ΔG « absent » (Implémentation 02)** : valeur `ABSENT` ajoutée à `DeltaGType` comme défaut, pour satisfaire la matrice T-17. Écart par rapport à 02 §3.2 (enum à deux valeurs). À valider.
-10. **Signature de `ReactionValidator.validate`** : registre en argument (03 §2.B, mission Implémentation 02), absent de 03 §6. 03 §6 à aligner.
-11. **Sémantique de `limite_debit = 0`** : 02 §3.2 (« pas de plafond ») contredit 01 §5.2 et 02 §5.5 (« ne peut pas avancer »). Validation `≥ 0` seulement ; la sémantique reste à trancher au moteur.
+9. **Type ΔG « absent » (Implémentation 02)** : **tranché (D1)**. `ABSENT` ajouté à `DeltaGType` comme défaut ; 02 §3.2 mis à jour.
+10. **Signature de `validate` / `validate_all`** : **tranché (D2)**. Registre en argument, conforme à 03 §2.B et §6 (03 §6 mis à jour).
+11. **Sémantique de `limite_debit = 0`** : **tranché (D3)**. `0` = xi_max = 0 ; 02 §3.2 corrigé.
 
 ---
 

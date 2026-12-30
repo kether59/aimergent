@@ -7,8 +7,8 @@
 # (01 §5.1.1, niveau 2) reste humain et n'est pas réalisé ici.
 #
 # Choix documentés (non tranchés par 01/02/03) :
-#   - validate() reçoit le registre en argument (03 §2.B, mission Implémentation 02) ;
-#     la signature de 03 §6 ne le mentionne pas : écart signalé.
+#   - validate() et validate_all() reçoivent le registre en argument (décision 2,
+#     aligné sur 03 §2.B et 03 §6).
 #   - Soldes nets : comparaison exacte à 0.0. Les coefficients sont des valeurs de
 #     configuration, et une substance n'apparaît qu'une fois par liste : le solde est
 #     une différence unique, sans accumulation. Le seuil de tolérance du domaine UQS

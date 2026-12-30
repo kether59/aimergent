@@ -13,7 +13,7 @@ Cette section recense toutes les structures de données nécessaires au fonction
 | Objet | Description | Champs clés |
 |-------|-------------|------------|
 | **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
-| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
+| **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.ABSENT`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
 | **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vector3`, `direction: Vector3`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
 | **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : quantité comptable en UQS ; absence de clé = 0 UQS ; valeurs finies et ≥ 0 ; substance_id doit exister dans le registre) |
 | **Environment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vector3`, `world_max: Vector3`, `grid_origin: Vector3`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
@@ -116,10 +116,14 @@ var has_delta_g_reaction: bool = false
 var delta_g_reaction: float = 0.0
 
 # Nature de delta_g_reaction.
+# - ABSENT : aucune valeur ΔG (valeur par défaut ; obligatoire si has_delta_g_reaction == false).
 # - STANDARD_BIOCHEMICAL : ΔG°' (référence standard).
 # - CONDITIONAL : ΔG dans des conditions précises.
-enum DeltaGType { STANDARD_BIOCHEMICAL, CONDITIONAL }
-var delta_g_type: DeltaGType = DeltaGType.STANDARD_BIOCHEMICAL
+# Contrat (décision de conception, Implémentation 02) :
+#   has_delta_g_reaction == false -> delta_g_type == ABSENT et delta_g_conditions absentes ;
+#   has_delta_g_reaction == true  -> delta_g_type == STANDARD_BIOCHEMICAL ou CONDITIONAL.
+enum DeltaGType { ABSENT, STANDARD_BIOCHEMICAL, CONDITIONAL }
+var delta_g_type: DeltaGType = DeltaGType.ABSENT
 
 # Conditions descriptives (obligatoires si delta_g_type == CONDITIONAL).
 var delta_g_conditions: String = ""
@@ -134,8 +138,10 @@ var fraction_recuperee: float
 # Conditions de fonctionnement (M1 : liste vide obligatoire).
 var conditions: Array[String] = []
 
-# Plafond de débit métabolique par cycle (UR/cycle).
-# ≥ 0 ; 0 signifie pas de plafond.
+# Limite de réaction par cycle (UR/cycle), fini, ≥ 0 (décision de conception, Implémentation 02) :
+# - 0 : la réaction ne peut pas progresser pendant le cycle (xi_max = 0, 03 §2.D) ;
+# - > 0 : réaction potentiellement réalisable, plafonnée par les réactifs disponibles ;
+# - < 0 ou non fini : configuration invalide. Aucun débit illimité en M1.
 var limite_debit: float
 ```
 
@@ -339,11 +345,11 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 | `coefficient` | `float` | UQS/UR | Strictement positif (>0) ; coefficient stœchiométrique (conception 05, §2). |
 | `has_delta_g_reaction` | `bool = false` | — | Présence explicite de `delta_g_reaction` (`false` = absent, `true` = présent). Voir §3.2. |
 | `delta_g_reaction` | `float = 0.0` | kJ/mol (référence) | Utilisé uniquement si `has_delta_g_reaction == true` ; `0.0` peut être une valeur réelle de ΔG (équilibrage), pas un marqueur d'absence. |
-| `delta_g_type` | `DeltaGType enum` | — | Obligatoire si `has_delta_g_reaction == true`. |
+| `delta_g_type` | `DeltaGType enum` | — | Défaut `ABSENT`. `ABSENT` si `has_delta_g_reaction == false` ; `STANDARD_BIOCHEMICAL` ou `CONDITIONAL` obligatoire si `has_delta_g_reaction == true`. |
 | `delta_g_conditions` | `String = ""` | — | Obligatoire si `delta_g_type == CONDITIONAL` (chaîne vide = absent). |
 | `energie_attribuee_par_UR` | `float` | UE/UR | ≥ 0 ; négatif invalide. |
 | `fraction_recuperee` | `float` | [0,1] | Sans dimension. |
-| `limite_debit` | `float` | UR/cycle | ≥ 0. |
+| `limite_debit` | `float` | UR/cycle | Fini, ≥ 0. `0` : la réaction ne peut pas progresser (xi_max = 0). Aucun débit illimité. |
 | `alive` | `bool` | — | Immuable après décès. |
 | `cycles_lived` | `int` | cycles | Incrémenté chaque cycle pour organismes vivants au début. |
 | `position` | `Vector3` | m | Doit rester finie ; clamp aux bornes monde (§10.3). |
