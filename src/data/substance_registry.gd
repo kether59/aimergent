@@ -9,7 +9,9 @@
 #   - register() stocke une copie : une modification ultérieure de la substance
 #     source ne modifie pas le registre (données figées après validation, 02 §5.1).
 #     GDScript n'offre pas d'objet en lecture seule ; la copie est le moyen retenu.
-#   - get_substance() et is_declared() sont des requêtes : elles ne modifient rien.
+#   - get_substance() retourne une copie indépendante (jamais l'instance interne) :
+#     aucune modification d'un résultat ne peut altérer le registre.
+#   - is_declared() est une requête pure.
 
 class_name SubstanceRegistry
 extends RefCounted
@@ -27,19 +29,25 @@ func register(sub: Substance) -> OpResult:
 			OpResult.ErrorCategory.INVALID_CONFIG,
 			"identifiant de substance dupliqué : %d" % sub.id
 		)
-	var stored := Substance.new(sub.id, sub.name, sub.formula)
-	stored.unit = sub.unit
-	_substances[sub.id] = stored
+	_substances[sub.id] = _copy_of(sub)
 	return OpResult.ok_empty()
 
 
-## Retourne la substance déclarée, ou null si l'identifiant est inconnu.
+## Retourne une copie indépendante de la substance déclarée, ou null si l'identifiant est inconnu.
+## La modification de la copie ne modifie jamais le registre.
 func get_substance(substance_id: int) -> Substance:
 	if _substances.has(substance_id):
-		return _substances[substance_id]
+		return _copy_of(_substances[substance_id])
 	return null
 
 
 ## Indique si l'identifiant est déclaré dans le registre.
 func is_declared(substance_id: int) -> bool:
 	return _substances.has(substance_id)
+
+
+## Copie indépendante des champs d'une substance (aucune référence partagée).
+func _copy_of(source: Substance) -> Substance:
+	var copy := Substance.new(source.id, source.name, source.formula)
+	copy.unit = source.unit
+	return copy

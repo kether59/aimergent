@@ -46,14 +46,14 @@ Légende des statuts de conception : **validée** (décision ou document validé
 | # | Sujet | Conception | Implémentation | Tests existants | Tests à écrire |
 |---|-------|------------|----------------|-----------------|----------------|
 | 1 | Structure d'un organisme | **Validée** (01 V2.5.2 ; structure `Organism` en 02 §3.3) | Non commencée | Aucun | T-01, T-12, T-13 (01) |
-| 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | **Partielle** : `Substance`, `SubstanceRegistry`, `OpResult` implémentés (Implémentation 01, §3 bis). Stocks, renouvellement, allocation : non implémentés | `TestOpResult`, `TestSubstances`, `TestSubstanceRegistry` : 67 assertions, PASS, sur les classes de production | Stocks (`Cell`, `EnvironmentGrid`), renouvellement, allocation (04 §5.3) |
+| 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | **Partielle** : `Substance`, `SubstanceRegistry`, `OpResult` implémentés (Implémentation 01, §3 bis). Stocks, renouvellement, allocation : non implémentés | `TestOpResult`, `TestSubstances`, `TestSubstanceRegistry` : 77 assertions au total pour les trois suites, PASS, sur les classes de production | Stocks (`Cell`, `EnvironmentGrid`), renouvellement, allocation (04 §5.3) |
 | 3 | Modèle énergétique (`ΔR = gain − dépense`, maintenance, déplacement, seuil de mortalité) | **Validée** (01 §6, T-02 à T-05) ; `EnergySystem` **prêt pour validation** (03 §2.G) | Non commencée | Aucun | Bilan énergétique, mortalité (04 §5.3) |
 | 4 | Modèle simplifié de matière (absorbée, assimilée, perdue) | **Validée** (01 §9.3, 05 §6) | Non commencée | Aucun | Bilan matière, neutralisation (04 §5.3) |
 | 5 | Cycle fixe à 30 Hz | Ordre du cycle **validé** (01 §11.1) ; pseudo-code `run_cycle` **prêt pour validation** (03 §4) | Non commencée | Aucun | Abandon atomique, déterminisme (04 §5.3) |
 | 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
 | 7 | Mortalité et asphyxie | Mortalité énergétique **validée** (01 §6.5, T-03). **Décision ouverte** pour l'asphyxie : périmètre et seuil non arbitrés (hors moteur générique). | Non commencée | Aucun | Mortalité énergétique (04 §5.3) ; asphyxie après décision |
 | 8 | Déterminisme et sauvegarde | Décisions **A, C, D** et RNG Option 2 **validées** ; format JSON v1 et contrats de restauration **prêts pour validation** (02 §7–§8) | Non commencée | Aucun | Déterminisme, sauvegarde autonome, restauration invalide (04 §5.3) |
-| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **4 suites, 75 assertions, PASS** : 3 suites sur les classes de production (Implémentation 01) ; `TestReactionValidator` (8) reste sur des stubs | Voir 04 §5.3 et §6 |
+| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **4 suites, 85 assertions, PASS** : 3 suites sur les classes de production (Implémentation 01) ; `TestReactionValidator` (8) reste sur des stubs | Voir 04 §5.3 et §6 |
 | 10 | Visualisation Godot | **Non conçue** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 | 11 | Benchmark | **Non conçu** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 
@@ -69,16 +69,17 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 |-----------|---------|------------|-------|----------------------|
 | `OpResult` | `src/core/op_result.gd` | Oui | `TestOpResult` : 21 assertions, PASS | Oui |
 | `Substance` | `src/data/substance.gd` | Oui | `TestSubstances` : 19 assertions, PASS | Oui |
-| `SubstanceRegistry` | `src/data/substance_registry.gd` | Oui | `TestSubstanceRegistry` : 27 assertions, PASS | Oui |
+| `SubstanceRegistry` | `src/data/substance_registry.gd` | Oui | `TestSubstanceRegistry` : 37 assertions, PASS | Oui |
 
 - **Implémenté** : les trois composants ci-dessus, et le retrait des stubs `Substance` / `SubstanceRegistry` (remplacés par la production).
 - **Testé** : tests sur les vraies classes de production ; contrôle de sensibilité réalisé (désactivation temporaire du contrôle de doublon : 6 échecs détectés, puis restauration).
-- **Validé techniquement** : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 75 assertions, 0 échec, code de sortie 0 ; `test_runner.gd` (second runner) : 75 assertions, code de sortie 0 ; aucun avertissement GDScript dans les sorties.
+- **Validé techniquement** : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 85 assertions, 0 échec, code de sortie 0 ; `test_runner.gd` (second runner) : 85 assertions, code de sortie 0 ; aucun avertissement GDScript dans les sorties.
 - **Choix d'implémentation** (non tranchés par 02/03, à valider) :
   - identifiant : entier ≥ 1 (02 §4 : « entier positif »), 0 et négatifs refusés en `INVALID_VALUE` ;
   - nom non vide exigé (`MISSING_FIELD`) : règle de validité ajoutée, absente de 02/03 ;
   - unité : seule `"UQS"` admise (`INVALID_VALUE`) ;
   - le registre stocke une copie de la substance validée (données figées après enregistrement) ;
+  - `get_substance()` retourne une copie indépendante, jamais l'instance interne (correctif d'encapsulation, voir ci-dessous) ;
   - `OpResult` : construction par fabriques `ok`, `ok_empty`, `error` ; `ok(null)` est requalifié en `ERROR` ; `OpResult.new()` seul est un `ERROR` ; catégorie absente hors `ERROR` représentée par `OpResult.NO_CATEGORY` (-1) ;
   - propagation : vérification explicite `if r.is_error(): return r` (pas de helper `try`).
 - **Note de procédure** : après ajout d'un `class_name`, Godot doit reconstruire son cache de classes (`godot --headless --path <projet> --import`) avant que les scripts de test puissent les résoudre.
@@ -90,7 +91,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 ## 4. Tests
 
-- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (27) sur les classes de production ; `TestReactionValidator` (8) sur des stubs (`ReactionValidator`, `MetabolicReaction`, hors périmètre de l'Implémentation 01).
+- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37) sur les classes de production ; `TestReactionValidator` (8) sur des stubs (`ReactionValidator`, `MetabolicReaction`, hors périmètre de l'Implémentation 01).
 - **Stubs retirés** : `tests/stubs/substance.gd` et `tests/stubs/substance_registry.gd` (leur `class_name` entrait en conflit avec la production ; leur API retournait des `String`/`bool`, non conforme à 03 §1.1).
 - **Tests présents mais non exécutés** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8).
 - **Tests à écrire** : voir `design/04-strategie-tests-tdd.md` §5.3 (dix blocs, dont allocation concurrente, neutralisation, renouvellement, bilan énergétique, abandon atomique, déterminisme, sauvegarde autonome et restauration invalide).

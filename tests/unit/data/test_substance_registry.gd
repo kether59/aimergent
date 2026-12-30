@@ -23,7 +23,7 @@ func run_test(t: TestHarness) -> void:
 	t.eq(found.formula, "C6H12O6", "substance trouvée : formule conservée")
 	t.eq(found.unit, "UQS", "substance trouvée : unité conservée")
 	var found_again: Substance = registry.get_substance(1)
-	t.ok(is_same(found, found_again), "deux recherches donnent la même instance")
+	t.ok(not is_same(found, found_again), "deux recherches retournent des instances indépendantes")
 
 	# --- Recherche d'une substance inexistante ---
 	t.ok(registry.get_substance(999) == null, "recherche inexistante : null")
@@ -48,7 +48,7 @@ func run_test(t: TestHarness) -> void:
 
 	# --- Absence de modification après refus de doublon ---
 	t.eq(registry.get_substance(1).name, "glucose", "après doublon : entrée originale conservée")
-	t.ok(is_same(registry.get_substance(1), found), "après doublon : même instance conservée")
+	t.eq(registry.get_substance(1).formula, "C6H12O6", "après doublon : formule originale conservée")
 
 	# --- Refus d'une unité incohérente avec UQS ---
 	var bad_unit: Substance = Substance.new(3, "acide")
@@ -73,5 +73,33 @@ func run_test(t: TestHarness) -> void:
 	glucose.name = "modifié"
 	t.eq(registry.get_substance(1).name, "glucose", "modification externe sans effet sur le registre")
 
+	# --- Encapsulation : une substance retournée par get_substance est une copie ---
+	var copy_name: Substance = registry.get_substance(1)
+	copy_name.name = "altéré"
+	t.eq(registry.get_substance(1).name, "glucose", "modifier name de la copie ne modifie pas le registre")
+
+	var copy_id: Substance = registry.get_substance(1)
+	copy_id.id = 99
+	t.eq(registry.get_substance(1).id, 1, "modifier id de la copie ne modifie pas le registre")
+	t.ok(not registry.is_declared(99), "modifier id de la copie ne déclare pas un nouvel identifiant")
+
+	var copy_unit: Substance = registry.get_substance(1)
+	copy_unit.unit = "mol"
+	t.eq(registry.get_substance(1).unit, "UQS", "modifier unit de la copie ne modifie pas le registre")
+
+	var copy_formula: Substance = registry.get_substance(1)
+	copy_formula.formula = "H2O"
+	t.eq(registry.get_substance(1).formula, "C6H12O6", "modifier formula de la copie ne modifie pas le registre")
+
+	# --- Une nouvelle recherche retourne toujours les valeurs initiales ---
+	var fresh: Substance = registry.get_substance(1)
+	t.eq(fresh.id, 1, "nouvelle recherche : id initial")
+	t.eq(fresh.name, "glucose", "nouvelle recherche : name initial")
+	t.eq(fresh.formula, "C6H12O6", "nouvelle recherche : formula initiale")
+	t.eq(fresh.unit, "UQS", "nouvelle recherche : unit initiale")
+
+	# --- Recherche inexistante : toujours null, même après manipulations ---
+	t.ok(registry.get_substance(999) == null, "recherche inexistante répétée : null")
+
 func expected_assertions() -> int:
-	return 27
+	return 37
