@@ -44,7 +44,9 @@ func _initialize() -> void:
 
 func run_tests() -> void:
 	var tests: Array[Array] = [
+		["TestOpResult", "res://tests/unit/core/test_op_result.gd"],
 		["TestSubstances", "res://tests/unit/data/test_substances.gd"],
+		["TestSubstanceRegistry", "res://tests/unit/data/test_substance_registry.gd"],
 		["TestReactionValidator", "res://tests/unit/validation/test_reaction_validator.gd"],
 	]
 
