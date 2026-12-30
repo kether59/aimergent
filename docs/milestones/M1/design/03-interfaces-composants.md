@@ -111,14 +111,14 @@ Propriétés garanties :
 - le bilan matière de `commit_reactions` utilise `stock_real`, les consommations et les productions effectives (ξ > 0).
 
 **Écarts d'implémentation (Implémentation 03, à valider)** :
-1. **Nom de classe** : `AquaticEnvironment` au lieu de `Environment` (02 §3.5, 03 §2.C, 05). `Environment` est une classe native de Godot 4 : la déclarer en `class_name` masquerait la classe native. Ce nom doit être repris dans 02 §3.5 et §3.6 lors de leur prochaine révision.
+1. **Nom de classe** : `AquaticEnvironment` au lieu de `Environment` (02 §3.5, 03 §2.C, 05). `Environment` est une classe native de Godot 4 : la déclarer en `class_name` masquerait la classe native. Ce nom doit être repris dans 02 §3.5 et §3.6 (répercuté dans 02 §3.4 à §3.6 par la correction C ; à valider).
 2. **Collections imbriquées** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Même contrainte pour les signatures `commit_reactions` et `compute_productions`, à traiter lors de leur implémentation.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float 64 bits par composante. `Vector3` étant en float 32 bits, un calcul fait dans `Vector3` détecterait un débordement trop tôt.
 5. **Non implémentées** : `read_stock` et `commit_reactions`, bloquées par le seuil de tolérance (05 §13, 01 §9.3) et par l'allocation.
 6. **Règle d'origine (correction B)** : `grid_origin` doit être **exactement égal** à `world_min`, composante par composante (convention M1, 05 V2.6.0). Cela précise 01 §9.1, qui autorise `grid_origin ≤ world_min` ; 01 n'a pas été modifié et reste à aligner. Comparaison float exacte, sans tolérance.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
-8. **Caractérisation des bornes flottantes (mission finale #03)** : la couverture est comparée en float 64 bits à la composante stockée de `world_max` (float 32 bits), sans tolérance. Exemple : `world_max.x = 0.3` n'est pas couvert par `3 × 0.1`. Règle de précision à décider (M1_In_Progress, point 15).
+8. **Caractérisation des bornes flottantes (mission finale #03)** : la couverture est comparée en float 64 bits à la composante stockée de `world_max` (float 32 bits), sans tolérance. Exemple : `world_max.x = 0.3` n'est pas couvert par `3 × 0.1`. Approche retenue : comparaison stricte des valeurs stockées (M1_In_Progress, point 15).
 9. **Paramètres nuls typés** : refusés par le moteur Godot 4.8 avant l'appel, sans `OpResult` (M1_In_Progress, point 16). Décision requise pour un contrat non typé.
 
 ### D. MetabolismEngine
@@ -550,7 +550,7 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 5. **Persistance autonome — résolue (décision humaine A).** Sauvegarde JSON autonome (02 §7.2, §8).
 6. **Restauration forcée — supprimée en M1 (décision humaine C).** 02 §8.1. Un futur outil de diagnostic sera conçu séparément.
 7. **Écart numérique d'opération (non tranché).** 01 §9.3 demande de tracer séparément les écarts numériques réels, distincts des neutralisations. Ce document les traite comme erreurs au-delà de la tolérance, sans les enregistrer en dessous. Décider s'il faut une trace de ces écarts, et où.
-8. **`SimulationConfig.grid` typé `Environment`**, qui contient aussi `cells`. Il est conservé vide dans la configuration. Un type de géométrie distinct serait préférable ; non introduit pour limiter le périmètre.
+8. **`SimulationConfig.grid` typé `AquaticEnvironment`**, qui contient aussi `cells`. Il est conservé vide dans la configuration. Un type de géométrie distinct serait préférable ; non introduit pour limiter le périmètre.
 9. **Dérivation des directions RNG.** Fonction de dérivation à documenter à l'implémentation (01 §12).
 10. **Mécanisme de propagation.** `OpResult` et `try(r)` sont une convention de spécification. Leur écriture exacte en GDScript (fonctions, helpers) reste à choisir à l'implémentation, et doit rester minimale.
 11. **Catégorie d'erreur d'une référence de réaction inconnue.** 02 §8.1 utilise `INVALID_CONFIG`, catégorie existante. Aucune catégorie dédiée n'a été ajoutée à `ErrorCategory` ; à confirmer.

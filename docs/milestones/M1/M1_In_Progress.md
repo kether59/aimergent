@@ -1,8 +1,8 @@
 # AIMERGENT — CONCEPTION ET SUIVI M1
 
-**Date** : 2026-12-30 (dernière mise à jour : Implémentation 03)
-**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` et `commit_reactions` restent bloqués par la politique de tolérance. Commit `8bf7c77` présent sur `origin/main`. Mission corrective en cours (corrections A à C) : validation technique finale non acquise, Implémentation 03 **non déclarée validée**.
-**Implémentation** : 01 à 03 réalisées ; Implémentation 03 commitée (`8bf7c77`), corrections de la mission corrective appliquées mais **non commitées**. Aucune implémentation n'est déclarée validée. Le code de production des Implémentations 01, 02 et 03 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
+**Date** : 2026-12-30 (dernière mise à jour : stabilisation documentaire après l'Implémentation 03, commit `e556073`)
+**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` et `commit_reactions` restent bloqués par la politique de tolérance. Dernier commit de l'Implémentation 03 : `e556073` (corrections et CI), présent sur `origin/main`. CI `ci.yml` **réussie** sur ce commit (run 52779120203). Implémentation 03 **réalisée, non déclarée validée** : validation humaine en attente.
+**Implémentation** : 01 à 03 réalisées ; Implémentation 03 commitée (`8bf7c77`, puis `e556073` avec les corrections et la CI). Aucune implémentation n'est déclarée validée. Le code de production des Implémentations 01, 02 et 03 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
 
 ---
 
@@ -112,7 +112,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
   - `conditions` et `delta_g_conditions` : une chaîne ne contenant que des espaces est traitée comme vide.
 - **Contrôle de sensibilité** (arbitrage) : quatre contrôles essentiels désactivés un par un lors de l'Implémentation 02 (solde net, type ΔG absent, doublon de substance, coefficient NaN/INF) : 2, 2, 4 et 4 échecs. Pour l'arbitrage, trois nouvelles règles sont vérifiées par la même méthode (voir rapport de mission).
 - **Historique — Implémentation 02 (valeurs de cette époque)** : validé techniquement (arbitrage) : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 198 assertions, 0 échec, code 0 ; second runner `test_runner.gd` : 198 assertions, code 0 ; parsing `--check-only` des scripts modifiés : aucun avertissement.
-- **Écarts 1 à 3 de l'Implémentation 02** : tranchés (décisions D1 à D3 ci-dessus). Aucun commit ni push n'a été effectué : l'autorisation est en attente de la revue technique.
+- **Écarts 1 à 3 de l'Implémentation 02** : tranchés (décisions D1 à D3 ci-dessus). (État historique de l'Implémentation 02 : aucun commit ni push à cette étape ; commit `32fdba1` ensuite.)
 - **Non implémenté** (hors périmètre) : tout calcul métabolique (avancement, demandes, énergie), `MetabolismEngine`, `ResourceAllocator`, `EnvironmentGrid`, `SimulationEngine`, ΔG évalué par le moteur (jamais en M1 : 01 §5.1.1).
 
 ---
@@ -123,7 +123,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 - **Hors périmètre (bloqué)** : `read_stock` et `commit_reactions`. Ils dépendent du seuil de neutralisation, non fixé (section 5, point 1), et pour `commit_reactions` de l'allocation.
 - **Écarts avec la conception** (à valider) : nom `AquaticEnvironment` au lieu de `Environment` (point 12) ; dictionnaires internes non typés, car Godot 4.8 refuse les collections typées imbriquées (point 13).
 - **Contrôle de sensibilité** : couverture de grille désactivée (2 échecs), borne haute d'indexation élargie (1 échec), stocks négatifs acceptés (2 échecs). Restaurés.
-- **Corrections de la mission corrective (non commitées)** :
+- **Corrections de la mission corrective (commit `e556073`)** :
   - A : `apply_renewal` refuse une cellule nulle ciblée (`INVALID_CELL`) avant toute mutation ; trois tests dédiés.
   - B : `grid_origin` doit être exactement égal à `world_min`, composante par composante, sans tolérance ; sept tests de rejet et d'égalité.
   - C : `design/02` harmonisé (`AquaticEnvironment`, `Dictionary` imbriqués, règle d'origine).
@@ -137,8 +137,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
   - limites flottantes caractérisées (1 ulp float32 sur chaque axe) : comportement conforme à la valeur stockée, aucun epsilon ;
   - tests : 150 assertions pour `TestEnvironmentGrid` ; 348 au total ; garde de stock existant mutée : 4 échecs, restaurée.
   - Non testable : `null` passé comme paramètre typé ou valeur de dictionnaire typé est refusé par le moteur **avant** la fonction (voir point 16) ; `Cell.substances = null` est refusé à l'affectation : état non constructible.
-- **Commit** : `8bf7c77`
-- **Commit** : `8bf7c77` (Implémentation 03) est sur `origin/main`. Les corrections ne sont pas commitées.
+- **Commits** : `8bf7c77` (Implémentation 03 initiale) et `e556073` (corrections, CI), présents sur `origin/main`.
 
 ---
 
@@ -169,7 +168,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 12. **Nom de la classe de l'environnement (Implémentation 03)** : `AquaticEnvironment` au lieu de `Environment`, car `Environment` est une classe native de Godot 4 qui ne peut pas servir de `class_name`. **À reporter dans 02 §3.5 et §3.6** (02 non modifié dans cette mission) ; décision à confirmer.
 13. **Collections typées imbriquées (Implémentation 03)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]`. Le conteneur externe est typé, le dictionnaire interne est non typé avec vérification à l'exécution. S'applique aussi à `commit_reactions` et `compute_productions` (03 §6). **À confirmer** : c'est un écart avec 03 §6.
 14. **Règle d'origine de la grille (correction B)** : conflit entre `design/01 §9.1` (« `grid_origin ≤ world_min` », égalité recommandée) et `design/05 V2.6.0` (« `grid_origin = world_min` », convention M1). **Décision utilisateur appliquée : égalité stricte.** `design/01` n'a pas été modifié (non autorisé) : il reste en contradiction et devra être aligné lors d'une revue de 01.
-15. **Caractérisation float32 (mission finale #03)** : `world_max.x = 0.3` (stocké ≈ 0,30000001192) n'est pas couvert par `3 × 0.1` (float64 = 0,30000000000000004) ; la grille est rejetée. Comportement observé, aucune règle choisie. Options : (a) garder la valeur stockée comme référence (actuel) ; (b) arrondir `grid_end` à la précision float32 (règle de précision à décider) ; (c) exiger des valeurs représentables. **Décision utilisateur requise.**
+15. **Caractérisation float32 (mission finale #03)** : `world_max.x = 0.3` (stocké ≈ 0,30000001192) n'est pas couvert par `3 × 0.1` (float64 = 0,30000000000000004) ; la grille est rejetée. Comportement observé. **Décision utilisateur** : approche 1 retenue (comparaison stricte des valeurs stockées, sans tolérance ni arrondi). Le libellé de l'erreur doit citer la valeur float32 stockée : amélioration à faire dans une mission ultérieure, hors code de cette mission. Les approches 2 (float32 partout), 3 (arrondi documenté) et 4 (tolérance) restent possibles, mais ne sont pas retenues.
 16. **Paramètres nuls typés (mission finale #03)** : le moteur Godot 4.8 refuse un `null` passé à `Array[Cell]` ou à `Dictionary[int, Dictionary]`, et un non-dictionnaire comme valeur de ce dictionnaire, avant d'exécuter la fonction. Il n'y a donc pas d'`OpResult` ; le processus ne se termine pas. Pour le convertir en erreur catégorisée, il faudrait des paramètres non typés, ce qui change le contrat 03 §6. **Décision requise** ; non testé pour éviter de bloquer le runner.
 
 ---
@@ -197,10 +196,10 @@ Ces décisions sont **validées par l'utilisateur** : elles ne sont pas des prop
 ## 8. Prochaines étapes
 
 1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi, et validation de l'Implémentation 03 (points 12 et 13 de la section 5).
-2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `read_stock` et `commit_reactions`, puis sur l'asphyxie (point 2).
-3. Répercuter le nom `AquaticEnvironment` et les collections imbriquées dans 02 (§3.5, §3.6) après validation.
-3. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
-4. Mesures de performance (sujet 11) une fois le socle fonctionnel.
+2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `read_stock` et `commit_reactions` ainsi que l'Implémentation 04, puis sur l'asphyxie (point 2).
+3. Validation des points 12 à 14 et 16 (nom `AquaticEnvironment`, collections imbriquées, règle d'origine, paramètres nuls typés). Le point 15 (précision flottante) est tranché : approche 1. Le document 02 a déjà été harmonisé (correction C) ; cette harmonisation reste à valider.
+4. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
+5. Mesures de performance (sujet 11) une fois le socle fonctionnel.
 
 ---
 

@@ -186,6 +186,10 @@ var reactions: Array[int] = []
 ```gdscript
 class_name Cell
 
+# Identifiant de la cellule : égal à son indice dans AquaticEnvironment.cells (décision D, 02 §5.5).
+# Constructeur : _init(p_cell_id: int = 0).
+var cell_id: int = 0
+
 # Dictionnaire {substance_id: quantité_disponible} (UQS).
 # Les clés sont les substance_id déclarés dans le registre.
 var substances: Dictionary[int, float] = {}

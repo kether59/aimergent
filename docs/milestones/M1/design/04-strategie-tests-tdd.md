@@ -24,7 +24,7 @@
 |---------|------|-----------------------|
 | `tests/run_tests.ps1` | Script PowerShell : résout l'exécutable Godot, vérifie la version 4.8, lance le runner, propage le code de sortie. | **Oui** : point d'entrée officiel. |
 | `tests/test_runner_main.gd` | Runner SceneTree : liste des suites, contrôle des déclarations, comptage, code de sortie. | **Oui** : lancé par `run_tests.ps1`. |
-| `tests/test_runner.gd` | Runner SceneTree alternatif, même convention, mais avec sa propre liste de suites. | **Non** : n'est pas lancé par `run_tests.ps1`. Sa liste doit être maintenue en double tant qu'il existe. Suppression ou fusion à décider par l'utilisateur ; non modifié ici. |
+| `tests/test_runner.gd` | Runner SceneTree alternatif, même convention, mais avec sa propre liste de suites. | **Oui** en CI (`ci.yml`) ; n'est pas lancé par `run_tests.ps1`. Sa liste doit être maintenue en double tant qu'il existe. Suppression ou fusion à décider par l'utilisateur ; non modifié ici. |
 
 Une ancienne version de ce document désignait `tests/test_runner.gd` et un chemin Godot par défaut : ces indications sont obsolètes.
 
@@ -46,7 +46,7 @@ Ordre de résolution de l'exécutable : paramètre `-GodotExe`, puis variable d'
 
 **Code de sortie** : `0` si toutes les assertions réussissent et que tous les tests sont valides ; `1` sinon (échec d'assertion, script non chargeable, non instanciable, déclaration `expected_assertions()` absente ou incohérente, nombre d'assertions différent du nombre déclaré).
 
-**CI** : non configurée. Un workflow GitHub Actions n'est pas créé par cette conception.
+**CI** : configurée (`.github/workflows/ci.yml`) : hygiène du dépôt, vérification syntaxique Godot 4.8 Linux headless, runners de tests, lint des workflows. Run réussi sur `e556073` (run 52779120203). `.github/workflows/pr-validation.yml` est présent mais **n'a pas encore été éprouvé** par une pull request réelle.
 
 ---
 
@@ -196,7 +196,7 @@ Autres tests à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-1
 
 ## 7. Résultats d'exécution
 
-Dernière exécution documentée : Implémentation 03, sur le dépôt `D:\godot\aimergent` (branche `main`), avant commit.
+Dernière exécution documentée : Implémentation 03, sur le dépôt `D:\godot\aimergent` (branche `main`), commit `e556073` ; CI `ci.yml` réussie sur ce commit (run 52779120203).
 
 - **Commande** : `powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1 -GodotExe "D:\godot\Godot_v4.8-stable_win64_console.exe"`
 - **Deuxième runner** : `Godot_v4.8-stable_win64_console.exe --headless --path D:/godot/aimergent --script res://tests/test_runner.gd`
@@ -210,6 +210,19 @@ Vérification complémentaire : `tests/fixtures/default_grid.gd` n'est pas exéc
 
 ---
 
+### 7.bis Périmètre des vérifications
+
+Ces opérations ne sont pas équivalentes. Chacune démontre une chose précise :
+
+| Opération | Ce qu'elle démontre | État actuel |
+|-----------|---------------------|-------------|
+| Import headless (`--import`) | Reconstruction du cache des `class_name`. | Exécuté en CI. |
+| Vérification syntaxique (`--check-only`) | Compilation et typage de chaque script listé. | Exécuté en CI sur `src/` et `tests/`, **sauf** `tests/fixtures/default_grid.gd` (exclu, voir ci-dessous). |
+| Exécution des tests (runners officiel et alternatif) | Assertions des suites unitaires. | Exécuté en CI et localement : 348 assertions réussies, 0 échec. |
+| Démarrage complet du projet | Lancement d'une scène et d'une boucle de simulation. | **Non validé.** Aucune scène n'existe. Un lancement headless affiche « no main scene defined » mais ne se termine pas dans 60 s. |
+
+**Dette technique** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8). Il est exclu explicitement de la vérification syntaxique dans `ci.yml` et n'est chargé par aucun runner. Cette exclusion doit être levée (correction ou suppression) avant toute utilisation de cette fixture. La réussite de la CI ne signifie donc pas que tous les scripts du dépôt sont compilés.
+
 ## 8. Limites
 
 - Les suites testent les classes de production, mais avec des données abstraites : elles vérifient la conformité aux règles de conception, pas la pertinence biologique des valeurs.
@@ -218,11 +231,11 @@ Vérification complémentaire : `tests/fixtures/default_grid.gd` n'est pas exéc
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
 - Les `null` passés comme paramètres typés (`Array[Cell]`, `Dictionary[int, Dictionary]`) et les non-dictionnaires comme valeurs de ce dictionnaire sont refusés par le moteur avant la fonction : aucun `OpResult`, et le processus ne se termine pas. Ils ne sont pas testables sans bloquer le runner ; voir M1_In_Progress, point 16.
 - Les tests de reproductibilité (RNG Option 2) et de sauvegarde ne sont pas implémentés.
-- Pas de CI configurée.
+- La CI ne démarre pas le projet complet (aucune scène n'existe) ; `pr-validation.yml` n'est pas encore éprouvé.
 - Le seuil de neutralisation et les tolérances numériques ne sont pas fixés : les tests de valeurs proches du seuil restent bloqués.
 
 ---
 
 ## 9. État Git
 
-Mission de revue documentaire : aucun commit ni push effectué.
+Mise à jour documentaire post-Implémentation 03 : voir le suivi M1 (commit `e556073`).
