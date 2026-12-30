@@ -1,8 +1,8 @@
 # AIMERGENT — CONCEPTION ET SUIVI M1
 
-**Date** : 2026-12-28
-**Étape** : revue finale de cohérence documentaire (clôture documentaire M1). La conception est harmonisée ; la validation finale appartient à l'utilisateur.
-**Implémentation** : **non commencée**. Aucun code de production n'existe (pas de dossier `src/`). Seuls des suites de test, des stubs et des fixtures existent dans `tests/`. M1 reste un chantier d'implémentation.
+**Date** : 2026-12-30 (dernière mise à jour : Implémentation 01)
+**Étape** : Implémentation 01 — fondations de données (`Substance`, `SubstanceRegistry`, `OpResult`). La conception reste harmonisée ; la validation finale appartient à l'utilisateur.
+**Implémentation** : **démarrée**. Le code de production de l'Implémentation 01 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
 
 ---
 
@@ -46,14 +46,14 @@ Légende des statuts de conception : **validée** (décision ou document validé
 | # | Sujet | Conception | Implémentation | Tests existants | Tests à écrire |
 |---|-------|------------|----------------|-----------------|----------------|
 | 1 | Structure d'un organisme | **Validée** (01 V2.5.2 ; structure `Organism` en 02 §3.3) | Non commencée | Aucun | T-01, T-12, T-13 (01) |
-| 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | Non commencée | Stubs `Substance` et `SubstanceRegistry` : 11 assertions (stub, PASS) | Registre réel, stocks, renouvellement (04 §5.3) |
+| 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | **Partielle** : `Substance`, `SubstanceRegistry`, `OpResult` implémentés (Implémentation 01, §3 bis). Stocks, renouvellement, allocation : non implémentés | `TestOpResult`, `TestSubstances`, `TestSubstanceRegistry` : 67 assertions, PASS, sur les classes de production | Stocks (`Cell`, `EnvironmentGrid`), renouvellement, allocation (04 §5.3) |
 | 3 | Modèle énergétique (`ΔR = gain − dépense`, maintenance, déplacement, seuil de mortalité) | **Validée** (01 §6, T-02 à T-05) ; `EnergySystem` **prêt pour validation** (03 §2.G) | Non commencée | Aucun | Bilan énergétique, mortalité (04 §5.3) |
 | 4 | Modèle simplifié de matière (absorbée, assimilée, perdue) | **Validée** (01 §9.3, 05 §6) | Non commencée | Aucun | Bilan matière, neutralisation (04 §5.3) |
 | 5 | Cycle fixe à 30 Hz | Ordre du cycle **validé** (01 §11.1) ; pseudo-code `run_cycle` **prêt pour validation** (03 §4) | Non commencée | Aucun | Abandon atomique, déterminisme (04 §5.3) |
 | 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
 | 7 | Mortalité et asphyxie | Mortalité énergétique **validée** (01 §6.5, T-03). **Décision ouverte** pour l'asphyxie : périmètre et seuil non arbitrés (hors moteur générique). | Non commencée | Aucun | Mortalité énergétique (04 §5.3) ; asphyxie après décision |
 | 8 | Déterminisme et sauvegarde | Décisions **A, C, D** et RNG Option 2 **validées** ; format JSON v1 et contrats de restauration **prêts pour validation** (02 §7–§8) | Non commencée | Aucun | Déterminisme, sauvegarde autonome, restauration invalide (04 §5.3) |
-| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Non commencée | **2 suites, 19 assertions, exécutées le 2026-12-28 : PASS** (sur des stubs, pas sur les contrats) | Voir 04 §5.3 et §6 |
+| 9 | Tests unitaires et tests de simulation | Stratégie **harmonisée** (04) | Infrastructure de test en place (runner, harness) | **4 suites, 75 assertions, PASS** : 3 suites sur les classes de production (Implémentation 01) ; `TestReactionValidator` (8) reste sur des stubs | Voir 04 §5.3 et §6 |
 | 10 | Visualisation Godot | **Non conçue** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 | 11 | Benchmark | **Non conçu** en M1 | Non commencée | Aucun | Hors périmètre de cette revue |
 
@@ -61,9 +61,37 @@ Le sujet 2 n'est plus traité comme « zone d'influence par rayon » : cette for
 
 ---
 
+## 3 bis. Implémentation 01 — Substance, SubstanceRegistry, OpResult
+
+Mission conduite en TDD : tests écrits avant le code, échec constaté avant implémentation (runner : code de sortie 1), puis succès.
+
+| Composant | Fichier | Implémenté | Testé | Validé techniquement |
+|-----------|---------|------------|-------|----------------------|
+| `OpResult` | `src/core/op_result.gd` | Oui | `TestOpResult` : 21 assertions, PASS | Oui |
+| `Substance` | `src/data/substance.gd` | Oui | `TestSubstances` : 19 assertions, PASS | Oui |
+| `SubstanceRegistry` | `src/data/substance_registry.gd` | Oui | `TestSubstanceRegistry` : 27 assertions, PASS | Oui |
+
+- **Implémenté** : les trois composants ci-dessus, et le retrait des stubs `Substance` / `SubstanceRegistry` (remplacés par la production).
+- **Testé** : tests sur les vraies classes de production ; contrôle de sensibilité réalisé (désactivation temporaire du contrôle de doublon : 6 échecs détectés, puis restauration).
+- **Validé techniquement** : runner officiel `tests/run_tests.ps1` (Godot 4.8.stable) : 75 assertions, 0 échec, code de sortie 0 ; `test_runner.gd` (second runner) : 75 assertions, code de sortie 0 ; aucun avertissement GDScript dans les sorties.
+- **Choix d'implémentation** (non tranchés par 02/03, à valider) :
+  - identifiant : entier ≥ 1 (02 §4 : « entier positif »), 0 et négatifs refusés en `INVALID_VALUE` ;
+  - nom non vide exigé (`MISSING_FIELD`) : règle de validité ajoutée, absente de 02/03 ;
+  - unité : seule `"UQS"` admise (`INVALID_VALUE`) ;
+  - le registre stocke une copie de la substance validée (données figées après enregistrement) ;
+  - `OpResult` : construction par fabriques `ok`, `ok_empty`, `error` ; `ok(null)` est requalifié en `ERROR` ; `OpResult.new()` seul est un `ERROR` ; catégorie absente hors `ERROR` représentée par `OpResult.NO_CATEGORY` (-1) ;
+  - propagation : vérification explicite `if r.is_error(): return r` (pas de helper `try`).
+- **Note de procédure** : après ajout d'un `class_name`, Godot doit reconstruire son cache de classes (`godot --headless --path <projet> --import`) avant que les scripts de test puissent les résoudre.
+- **Constat de démarrage** : `godot --headless --path <projet>` charge le projet sans erreur de parsing, mais signale « no main scene defined » : le projet ne contient encore aucune scène, ce qui est attendu à ce stade.
+- **En attente** : validation humaine de cette implémentation et des choix ci-dessus.
+- **Non implémenté** (hors périmètre de cette mission) : `MetabolicReaction` réel, `ReactionValidator` réel, `Cell`, `Environment`/`EnvironmentGrid`, `Organism`, `SimulationConfig`, `OpResult`-based `StockReading`, métabolisme, allocation, renouvellement, cycle, persistance, RNG, déplacement, rendu.
+
+---
+
 ## 4. Tests
 
-- **Tests existants et exécutés** : `TestSubstances` (11 assertions) et `TestReactionValidator` (8 assertions), résultat PASS, code de sortie 0, avec Godot 4.8.stable (`tests/run_tests.ps1`). Ces tests valident des stubs, pas les contrats des documents 02 et 03.
+- **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (27) sur les classes de production ; `TestReactionValidator` (8) sur des stubs (`ReactionValidator`, `MetabolicReaction`, hors périmètre de l'Implémentation 01).
+- **Stubs retirés** : `tests/stubs/substance.gd` et `tests/stubs/substance_registry.gd` (leur `class_name` entrait en conflit avec la production ; leur API retournait des `String`/`bool`, non conforme à 03 §1.1).
 - **Tests présents mais non exécutés** : `tests/fixtures/default_grid.gd` ne compile pas (`Vector3.new` introuvable en Godot 4.8).
 - **Tests à écrire** : voir `design/04-strategie-tests-tdd.md` §5.3 (dix blocs, dont allocation concurrente, neutralisation, renouvellement, bilan énergétique, abandon atomique, déterminisme, sauvegarde autonome et restauration invalide).
 
@@ -79,7 +107,7 @@ Aucun de ces tests à écrire n'est déclaré existant.
 4. **Dérivation des identifiants RNG** : fonction de dérivation non fixée, à documenter à l'implémentation (01 §12, 03 §2.I).
 5. **Type de `SimulationConfig.grid`** : `Environment`, dont `cells` reste vide en configuration. Un type de géométrie distinct serait préférable ; non bloquant (03 §10.8).
 6. **Nomenclature des réserves** : `reserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Pré-existant dans 01 (lecture seule) ; 03 utilise `reserves_debut`.
-7. **Mécanisme `OpResult` / `try(r)` en GDScript** : convention de spécification ; écriture exacte à choisir à l'implémentation (03 §10.10).
+7. **Mécanisme `OpResult` / `try(r)` en GDScript** : **partiellement tranché** par l'Implémentation 01. `OpResult` est implémenté (`src/core/op_result.gd`) avec fabriques `ok`, `ok_empty`, `error`. La propagation se fait par `if r.is_error(): return r` ; aucun helper `try` n'a été ajouté (03 §10.10). À confirmer par validation humaine.
 8. **Écarts numériques d'opération** : 01 §9.3 demande de les tracer séparément des neutralisations. Lieu et format de cette trace à décider (03 §10.7).
 
 ---
