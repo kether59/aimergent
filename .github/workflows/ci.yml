@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Fichiers interdits suivis par git
         run: |
@@ -72,7 +72,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Dépendances runtime de l'exécutable Godot (headless)
         run: |
@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: actionlint 1.7.7
         run: |
