@@ -4,7 +4,7 @@ Simulateur de vie et d'évolution développé avec Godot 4.8 et GDScript 4.x typ
 
 Le projet vise à faire émerger des organismes et des écosystèmes à partir de règles de simulation, plutôt que de les prédéfinir. Les priorités sont, dans l'ordre : l'origine de la vie (métabolisme, ressources, reproduction), l'évolution biologique (mutations, hérédité, sélection) et les écosystèmes (prédation, compétition, symbiose).
 
-Le socle est une simulation biologiquement cohérente, reproductible et extensible. L'intérêt visuel vient après.
+Le socle vise une simulation biologiquement cohérente, reproductible et extensible. L'intérêt visuel vient après.
 
 ## Statut
 
@@ -15,10 +15,10 @@ Le projet est en **milestone M1** (en cours). État réel du dépôt :
 | Implémentation 01 : `OpResult`, `Substance`, `SubstanceRegistry` | Réalisée |
 | Implémentation 02 : `MetabolicReaction`, `ReactionValidator` | Réalisée |
 | Implémentation 03 : `Cell`, `AquaticEnvironment`, `EnvironmentGrid` | Réalisée, **non validée** formellement |
-| Implémentation 04 | **Débloquée** pour read_stock (τ = 0) ; commit_reactions encore bloqué par les tolérances d’arrondi et l’absence d’allocateur. |
+| Implémentation 04 | **Non commencée.** `read_stock` n'est plus bloqué par le seuil (τ = 0, ADR-0002) ; `commit_reactions` reste bloqué par les tolérances d'arrondi et l'absence d'allocateur. |
 | Scène principale et démarrage complet du projet | **Non réalisés** : aucune scène n'existe encore |
 
-Les tests unitaires couvrent les classes de production. Ils passent : 348 assertions, 0 échec.
+Les tests unitaires couvrent les classes de production. Dernière exécution documentée (Implémentation 03) : 348 assertions, 0 échec. Ces résultats n'ont pas été relancés lors de la mission documentaire la plus récente.
 
 Le suivi détaillé, les décisions et les questions ouvertes sont dans [`docs/milestones/M1/M1_In_Progress.md`](docs/milestones/M1/M1_In_Progress.md).
 
@@ -67,7 +67,7 @@ tests/
   fixtures/      données de test (default_grid.gd n'est pas compilable, voir ci-dessous)
 docs/
   architecture/  vue d'ensemble
-  adr/           décisions d'architecture
+  ADR/           décisions d'architecture
   milestones/    suivi et conceptions par milestone (M0, M1)
 .github/         CI et validation des pull requests
 ```
@@ -93,7 +93,7 @@ Les règles complètes sont dans [`AGENTS.md`](AGENTS.md). Les principes princip
 - Séparation stricte entre environnement, biologie, génétique, évolution, écologie, physique et présentation.
 - Pas de `Node` Godot par organisme simulé ; le rendu est dissocié de la simulation.
 - Typage statique GDScript ; pas de dictionnaires non typés pour les données métier lorsque Godot le permet.
-- Reproductibilité : seed explicite, pas fixe de simulation, aucun calcul biologique dépendant des FPS.
+- Reproductibilité (objectif en cours de mise en œuvre) : seed explicite, pas fixe de simulation, aucun calcul biologique dépendant des FPS. La reproductibilité entre plateformes n'est pas encore démontrée.
 - Aucune tolérance numérique implicite pour masquer un problème de géométrie.
 - Aucune règle biologique présentée comme vérité universelle : les simplifications sont documentées comme telles.
 
@@ -103,7 +103,7 @@ Les règles complètes sont dans [`AGENTS.md`](AGENTS.md). Les principes princip
 - [`docs/README.md`](docs/README.md) : index de lecture de la documentation (ordre recommandé).
 - [`docs/glossaire.md`](docs/glossaire.md) : glossaire des termes physiques, numériques, biologiques et de code.
 - [`docs/architecture/overview.md`](docs/architecture/overview.md) : vue d'ensemble de l'architecture.
-- [`docs/adr/`](docs/adr/) : décisions d'architecture.
+- [`docs/ADR/`](docs/ADR/) : décisions d'architecture.
 - [`docs/milestones/M1/`](docs/milestones/M1/) : conception et suivi du milestone M1.
 
 ## Licence

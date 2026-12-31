@@ -1,7 +1,7 @@
 # AIMERGENT — CONCEPTION ET SUIVI M1
 
 **Date** : 2026-12-30 (dernière mise à jour : clôture documentaire de la synchronisation float64, commits `622f1e3` et `e75041c` ; historique précédent : stabilisation après l'Implémentation 03, commit `e556073`)
-**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` et `commit_reactions` restent bloqués par la politique de tolérance. Dernier commit de l'Implémentation 03 : `e556073` (corrections et CI), présent sur `origin/main`. CI `ci.yml` **réussie** sur ce commit (run 52779120203). Implémentation 03 **réalisée, non déclarée validée** : validation humaine en attente.
+**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` n'est plus bloqué par le seuil de neutralisation (τ = 0, ADR-0002, décision τ-01) ; il reste à implémenter. `commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (section 5, point 1) et par l'absence d'allocateur. Dernier commit de l'Implémentation 03 : `e556073` (corrections et CI), présent sur `origin/main`. CI `ci.yml` **réussie** sur ce commit (run 52779120203). Implémentation 03 **réalisée, non déclarée validée** : validation humaine en attente.
 **Implémentation** : 01 à 03 réalisées ; Implémentation 03 commitée (`8bf7c77`, puis `e556073` avec les corrections et la CI). Aucune implémentation n'est déclarée validée. Synchronisation documentaire du contrat float64 : modifications et relecture intégrale effectuées sur 01, 02, 03 et 04 (points 19 et 20), commitées (`622f1e3`, puis corrections finales de 04 dans `e75041c`) ; validation humaine non accordée ; migration du code non commencée. Le code de production des Implémentations 01, 02 et 03 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
 
 ---
@@ -120,7 +120,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 ## 3 quater. Implémentation 03 — Environnement : géométrie, indexation, renouvellement, invariants
 
 - **Périmètre implémenté** : `AquaticEnvironment` (`src/data/aquatic_environment.gd`), `Cell` (`src/data/cell.gd`), `EnvironmentGrid` (`src/environment/environment_grid.gd`) avec `validate_geometry`, `cell_for_position`, `apply_renewal`, `verify_invariants`.
-- **Hors périmètre (bloqué)** : `read_stock` et `commit_reactions`. Ils dépendent du seuil de neutralisation, non fixé (section 5, point 1), et pour `commit_reactions` de l'allocation.
+- **Hors périmètre** : `read_stock` et `commit_reactions`. `read_stock` n'est plus bloqué par le seuil de neutralisation (τ = 0, ADR-0002) ; il reste à implémenter. `commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (section 5, point 1) et par l'allocation, non implémentée.
 - **Écarts avec la conception** (à valider) : nom `AquaticEnvironment` au lieu de `Environment` (point 12) ; dictionnaires internes non typés, car Godot 4.8 refuse les collections typées imbriquées (point 13).
 - **Contrôle de sensibilité** : couverture de grille désactivée (2 échecs), borne haute d'indexation élargie (1 échec), stocks négatifs acceptés (2 échecs). Restaurés.
 - **Corrections de la mission corrective (commit `e556073`)** :
@@ -192,7 +192,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 - **Implémentation 04** : non entamée. Le seuil τ est décidé (τ = 0, τ-01, ADR-0002) ; restent bloquants les points ouverts du point 1 de la section 5 (tolérance d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0`, `ε_dir`, bilans). Aucune valeur inventée.
 - **Validation documentaire** : aucun point bloquant. Les décisions nécessaires sont tranchées (A, B, C, D).
-- **Implémentation** : le point 1 de la section 5 (tolérances) bloque `EnvironmentGrid.read_stock`, `EnvironmentGrid.commit_reactions` (qui dépend de l'allocation et du même seuil) et leurs tests.
+- **Implémentation** : `EnvironmentGrid.read_stock` n'est plus bloqué par le seuil τ (τ = 0, ADR-0002) ; il reste à implémenter, avec ses tests. `EnvironmentGrid.commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (point 1 de la section 5) et par l'allocation, avec ses tests.
 - **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Non chargé par les runners, non modifié dans cette mission ; à corriger ou supprimer avant son utilisation.
 
 ---
@@ -214,7 +214,7 @@ Les décisions A à D ci-dessus sont **validées par l'utilisateur** : elles ne 
 
 0. Validation humaine des documents 01, 02, 03 et 04 après synchronisation float64 (points 18 à 20). La synchronisation de `design/04` est effectuée (commits `622f1e3`, `e75041c`).
 1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi, et validation de l'Implémentation 03 (points 12 et 13 de la section 5).
-2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `read_stock` et `commit_reactions` ainsi que l'Implémentation 04, puis sur l'asphyxie (point 2).
+2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `commit_reactions` et l'Implémentation 04. `read_stock` est déjà débloqué par τ = 0 (ADR-0002) et reste à implémenter. Puis décision sur l'asphyxie (point 2).
 3. Validation des points 12 à 14 et 16 (nom `AquaticEnvironment`, collections imbriquées, règle d'origine, paramètres nuls typés). Le point 15 (précision de la couverture) est tranché pour le contrat cible par D4 ; reste à réaliser la migration de `test_environment_grid.gd`, qui caractérise encore le code float32. Le document 02 a déjà été harmonisé (correction C) ; cette harmonisation reste à valider.
 4. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
 5. Mesures de performance (sujet 11) une fois le socle fonctionnel.
