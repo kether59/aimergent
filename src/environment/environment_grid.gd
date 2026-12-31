@@ -6,8 +6,9 @@
 #   - renouvellement appliqué en fin de cycle (05 §7.3) ;
 #   - vérification des invariants de stock (05 §5).
 #
-# Hors périmètre (bloqué) : read_stock et commit_reactions dépendent de la politique
-# de tolérance (seuil de neutralisation non fixé, 05 §13, 01 §9.3) et de l'allocation.
+# read_stock : implémenté selon τ = 0 (ADR-0002) ; lecture pure, sans seuil de neutralisation.
+# Hors périmètre (bloqué) : commit_reactions dépend des tolérances d'arrondi non fixées
+# (05 §13, 01 §9.3) et de l'allocation (non implémentée).
 #
 # Toutes les opérations sont statiques : aucun état interne. Une erreur ne modifie
 # jamais les cellules (atomicité : calcul complet, puis écriture).
@@ -117,6 +118,18 @@ static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dic
 	for cell_id: int in pending:
 		cells[cell_id].substances = pending[cell_id]
 	return OpResult.ok_empty()
+
+
+# Lecture pure d'un stock par la politique de tolérance centralisée (03 §6, 03 §9.5 ; τ = 0, ADR-0002).
+# Toute quantité strictement positive, finie et valide est exploitable (exploitable = stock_real,
+# neutralized = 0). Un stock nul donne 0 exploitable.
+# Valeur argument négative, NaN ou infinie : INVALID_VALUE (décision utilisateur, catégorie d'argument).
+# Sans correction ni clamp. Un stock enregistré corrompu est traité par MetabolismEngine.compute_xi_max
+# (INVARIANT_VIOLATION).
+static func read_stock(stock: float) -> OpResult:
+	if not is_finite(stock) or stock < 0.0:
+		return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "valeur de stock invalide : négative, NaN ou infinie")
+	return OpResult.ok(StockReading.new(stock, stock, 0.0))
 
 
 # Vérifie que chaque stock est fini et ≥ 0 (05 §5). Ne corrige jamais une valeur.
