@@ -55,6 +55,8 @@ func run_tests() -> void:
 		["TestMetabolicReaction", "res://tests/unit/data/test_metabolic_reaction.gd"],
 		["TestReactionValidator", "res://tests/unit/validation/test_reaction_validator.gd"],
 		["TestEnvironmentGrid", "res://tests/unit/environment/test_environment_grid.gd"],
+		["TestStockReading", "res://tests/unit/environment/test_stock_reading.gd"],
+		["TestMetabolismEngine", "res://tests/unit/metabolism/test_metabolism_engine.gd"],
 	]
 
 	print("Running AIMERGENT M1 tests...")
