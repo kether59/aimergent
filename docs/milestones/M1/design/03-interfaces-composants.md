@@ -31,7 +31,7 @@ Catégories : `INVALID_VALUE`, `MISSING_FIELD`, `INVALID_TYPE`, `UNKNOWN_SUBSTAN
 Règles :
 1. Un `ERROR` n'est **jamais** converti en valeur par défaut (ni `0.0`, ni `null` implicite, ni vecteur `Vec3d` nul).
 2. Les fonctions de **calcul** sont pures : elles lisent leurs arguments et ne modifient rien.
-3. Les fonctions de **mutation** (`commit_reactions`, `apply_renewal`, `move`, `apply_balance`) ne modifient que l'état `next` construit par `run_cycle`. Les mutations ne sont jamais réalisées sur `initial`.
+3. Les fonctions de **mutation** (`commit_reactions`, `apply_renewal`, `move`) ne modifient que l'état `next` construit par `run_cycle`. `compute_balance` est pur (D10) ; `run_cycle` applique son résultat à `next` (phase 10). Les mutations ne sont jamais réalisées sur `initial`.
 4. Propagation : un appelant qui reçoit `ERROR` le retourne tel quel (`if r.status == ERROR: return r`). Notation de cette spécification : `try(r)` désigne ce motif ; il est à expliciter en GDScript.
 5. `run_cycle` : si une phase échoue, `next` est abandonné. `initial` reste intact. Aucun état partiellement modifié n'est exposé. **Décision humaine B** : l'erreur est propagée au `SimulationEngine` avec sa catégorie et son contexte ; **aucune poursuite en mode dégradé** n'est autorisée.
 6. Les requêtes (`get_substance`, `is_declared`) ne sont pas des opérations : elles retournent directement une valeur, `null` ou `bool`, que l'appelant doit contrôler.
@@ -134,12 +134,31 @@ Propriétés garanties :
 | **Dépendances autorisées** | `EnvironmentGrid.read_stock`, `MetabolicReaction`, `Organism`, `Cell` (lecture), `ReactionRequest`, `AllocationResult`. |
 | **Dépendances interdites** | Résoudre la concurrence ou allouer (rôle de `ResourceAllocator`) ; écrire les stocks ; lire `initial_stocks`. |
 | **Opérations** | `compute_xi_max`, `build_request`, `build_requests`, `compute_productions`, `total_energy_gain`, `energy_dissipated` (§6). |
-| **Erreurs possibles** | `INVALID_CONFIG` (réaction sans produit) ; `NUMERIC_OVERFLOW` ; `INVALID_CELL` (cellule nulle ; `cell_id` hors plage lors du lookup) ; `INVALID_VALUE` (xi_max négatif ou non fini ; coefficient non fini) ; `INVALID_CONFIG` (coefficient ≤ 0 ; identifiant de substance < 1 dans la réaction). Aucun clamp. |
-| **Invariants garantis** | `xi_max = 0` si `limite_debit = 0` ou si un réactif a une quantité exploitable nulle ; `required_quantity = xi_max × coefficient`. |
+| **Erreurs possibles** | `INVALID_CONFIG` (réaction sans produit) ; `NUMERIC_OVERFLOW` ; `INVALID_CELL` (cellule nulle ; `cell_id` hors plage lors du lookup) ; `INVALID_VALUE` (xi_max négatif ou non fini ; coefficient non fini) ; `INVALID_CONFIG` (coefficient ≤ 0 ; identifiant de substance < 1 dans la réaction). Aucun clamp. Catégories des calculs énergétiques : voir « Décisions D8 et D9 » ci-dessous. |
+| **Invariants garantis** | `xi_max = 0` si `limite_debit = 0` ou si un réactif a une quantité exploitable nulle ; `required_quantity` est un champ informatif égal à `xi_max × coefficient` (02 §3.8) qui n'est jamais utilisé par l'allocateur. |
 
 **Calcul de ξ_max** (05 §6.2) : pour chaque réactif `s`, `Q(s) = read_stock(cell.substances[s]).exploitable` (0 si la clé est absente). Si `limite_debit ≤ 0`, `xi_max = 0`. Sinon `xi_max = min(limite_debit, min_s Q(s) / a(s))`.
 
 **Énergie** (01 §6.2, §6.6.4) : `gain = xi_effective × energie_attribuee_par_UR × fraction_recuperee` ; `dissipée = xi_effective × energie_attribuee_par_UR × (1 − fraction_recuperee)`. La dissipation n'est pas stockée.
+
+**Décision D8 — génération des demandes et agrégation énergétique.**
+- `build_requests` génère, pour chaque organisme vivant, des demandes **uniquement** pour sa cellule de début de cycle (`cell_ids`, 01 §9.1, §11.1). Un même organisme ne peut pas produire de demandes réparties sur plusieurs cellules.
+- `total_energy_gain(organism_id, result, reactions_by_id)` agrège les allocations de `result` appartenant à `organism_id`. Chaque triplet `(organism_id, reaction_id, cell_id)` étant unique (validation de `ResourceAllocator`), l'agrégation ne provoque aucun double comptage.
+- Ces deux responsabilités sont distinctes : la contrainte porte sur la génération des demandes ; l'agrégation porte sur des allocations déjà produites.
+
+**Décision D9 — catégories d'erreur de `total_energy_gain` et `energy_dissipated`.** `AllocationResult` est traité comme un résultat interne de confiance, produit par `ResourceAllocator`.
+
+| Situation | Catégorie |
+|---|---|
+| Argument de fonction mal formé (ex. `result` nul, `organism_id` non entier ou < 1) | `INVALID_REQUEST` |
+| Valeur numérique fournie invalide, notamment `xi_effective` négatif ou non fini | `INVALID_VALUE` |
+| Réaction référencée introuvable dans `reactions_by_id`, ou paramètre énergétique absent/invalide | `INVALID_CONFIG` |
+| Produit, somme ou autre intermédiaire arithmétique non fini à cause du calcul | `NUMERIC_OVERFLOW` (D6) |
+| Incohérence interne de `AllocationResult` (organisme inexistant, invariant attendu violé) | `INVARIANT_VIOLATION` |
+
+Points à confirmer (non tranchés par D9, signalés sans être résolus) : (a) la frontière entre une valeur `xi_effective` invalide (`INVALID_VALUE`, tel que D9 le prescrit) et une incohérence interne d'un résultat supposé de confiance (`INVARIANT_VIOLATION`) n'est pas précisée pour une valeur négative provenant de `AllocationResult` ; (b) `energy_dissipated(allocation, reaction)` ne précise pas le traitement d'une incohérence `allocation.reaction_id ≠ reaction.reaction_id` (argument mal formé ou incohérence interne).
+
+Les fonctions vérifient, avant tout calcul, les invariants dont elles dépendent (D9). Aucune donnée n'est saturée ni convertie en valeur de remplacement.
 
 ### E. ResourceAllocator
 
@@ -194,15 +213,23 @@ En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`
 
 | Élément | Description |
 |---|---|
-| **Responsabilité** | Calculer les dépenses du cycle (maintenance, déplacement), appliquer le bilan net unique des réserves, déterminer la mortalité énergétique. |
-| **Données reçues** | `cfg`, `organism` (dans `next`), `reserves_debut` (réserves de l'organisme au début du cycle), `gain` (fourni par `MetabolismEngine.total_energy_gain`), `distance_m` (fourni par `MovementSystem.move`). |
-| **Données retournées** | `OpResult` : `float` (`maintenance_cost`, `displacement_cost`) ; `OK_EMPTY` (`apply_balance`). |
-| **Dépendances autorisées** | `SimulationConfig`, `Organism`. |
-| **Dépendances interdites** | Calculer les gains des réactions (duplication de `MetabolismEngine`) ; calculer la reproduction ; modifier les stocks environnementaux. |
-| **Opérations** | `maintenance_cost`, `displacement_cost`, `apply_balance` (§6). |
-| **Effets de bord** | `apply_balance` met à jour `organism.reserves` et `organism.alive` (objet de `next`). |
-| **Erreurs possibles** | `INVALID_VALUE` (valeur non finie, coût négatif) ; `INVALID_CONFIG`. |
-| **Invariants garantis** | Un seul bornage par cycle : `reserves = clamp(reserves_debut + gain − depense, 0, reserves_max)` (01 §6.5, T-02) ; si `reserves ≤ 0`, `alive = false` (T-03). |
+| **Responsabilité** | Calculer les dépenses du cycle (maintenance, déplacement) et calculer le bilan net unique des réserves, avec la mortalité énergétique, **sans modifier aucun état** (décision D10, option B). |
+| **Données reçues** | `cfg` (pour `maintenance_cost` et `displacement_cost` uniquement) ; `reserves_debut` (réserves de l'organisme au début du cycle), `gain` (fourni par `MetabolismEngine.total_energy_gain`), `depense` (somme des dépenses du cycle), `reserves_max` (`cfg.reserves_max`, source normative unique, D5), `distance_m` (fourni par `MovementSystem.move`). `compute_balance` ne reçoit **pas** d'`Organism` (D10). |
+| **Données retournées** | `OpResult` : `float` (`maintenance_cost`, `displacement_cost`) ; `OpResult` dont `value` est un `EnergyBalanceResult` (`compute_balance`, voir 02 §3.10). |
+| **Dépendances autorisées** | `SimulationConfig` (lecture, pour les coûts uniquement) ; `EnergyBalanceResult`. |
+| **Dépendances interdites** | Recevoir ou modifier un `Organism` ; calculer les gains des réactions (duplication de `MetabolismEngine`) ; calculer la reproduction ; modifier les stocks environnementaux. |
+| **Opérations** | `maintenance_cost`, `displacement_cost`, `compute_balance` (§6). Toutes sont **pures**. |
+| **Effets de bord** | Aucun. L'application du résultat à l'organisme (`reserves` et `alive`) est faite par le composant appelant (`SimulationEngine.run_cycle`, phase 10), de façon atomique (D4). |
+| **Erreurs possibles** | Catégories selon D6 et D9 : `INVALID_VALUE` (valeur fournie non finie, `reserves_debut` hors `[0, reserves_max]`, coût négatif) ; `INVALID_CONFIG` (`maintenance_cost_per_second`, `movement_cost` ou `reserves_max` absent ou invalide au sens de 02 §6.1) ; `NUMERIC_OVERFLOW` (somme, produit ou bilan intermédiaire non fini résultant du calcul, sans saturation). |
+| **Invariants garantis** | Un seul bornage par cycle : `reserves_finales = clamp(reserves_debut + gain − depense, 0, reserves_max)` (01 §6.5, T-02) ; `alive = false` si et seulement si `reserves_finales ≤ 0` (T-03, comparaison exacte float64, D1) ; `reserves_finales` et `alive` sont finis et respectent les bornes avant retour (D4). |
+
+**Décision D10 — contrat de `compute_balance`.** Le calcul est intégralement réalisé et validé avant tout retour. En cas d'erreur, aucun résultat partiel n'est retourné. Le composant appelant n'applique le résultat que si l'opération a réussi, puis écrit `reserves` et `alive` sur l'organisme de `next` (D4). Une erreur de phase invalide le cycle complet (décision B, 03 §1.1 règle 5). Le surplus dissipé n'est pas exposé dans le résultat, faute de justification (D10).
+
+**Décision D1 — comparaisons énergétiques.** Toutes les comparaisons énergétiques (`reserves_finales ≤ 0`, bornage à `reserves_max`, validations de domaine) sont exactes en float64, sans epsilon ni tolérance implicite. Cette décision ne s'étend ni à la matière (tolérance du stock final de `commit_reactions`, toujours ouverte, §10.1) ni à la géométrie (comparaisons strictes, 06 §2).
+
+**Décision D2 — valeurs de paramètres.** Aucune valeur de production n'est fixée. Les tests utilisent des fixtures locales explicites, non normatives. Les paramètres `maintenance_cost_per_second`, `movement_cost`, `reserves_max`, `reserves_initiales`, `energie_attribuee_par_UR` et `fraction_recuperee` restent sans valeur de production validée (01 §15.1-15.2).
+
+**Décision D3 — mortalité (règle existante conservée).** `reserves_finales ≤ 0` implique `alive = false` (01 §8.2, T-03). Aucun mécanisme direct d'asphyxie en M1 ; les causes environnementales directes restent hors périmètre M1 (M1_In_Progress, point 2, non arbitré).
 
 **Note de nomenclature.** 01 §6.2 et §6.5 écrivent « réserves_initiales » pour la réserve de début de cycle, alors que `reserves_initiales` désigne aussi le paramètre de création (01 §15.1). Ce document utilise `reserves_debut` (§10, point 3).
 
@@ -324,8 +351,11 @@ func run_cycle(initial: SimulationState) -> OpResult:
         var distance: float = try(MovementSystem.move(org, cfg))
         var displacement: float = try(EnergySystem.displacement_cost(cfg, distance))
 
-        # Phase 10 — Bilan net unique des réserves, puis mortalité énergétique
-        try(EnergySystem.apply_balance(org, org0.reserves, gain, maintenance + displacement, cfg.reserves_max))
+        # Phase 10 — Bilan net unique des réserves et mortalité énergétique (D10, D4).
+        # compute_balance est pur ; l'application ci-dessous n'est exécutée qu'après succès complet du calcul.
+        var balance: EnergyBalanceResult = try(EnergySystem.compute_balance(org0.reserves, gain, maintenance + displacement, cfg.reserves_max))
+        org.reserves = balance.reserves_finales
+        org.alive = balance.alive
 
         # Phase 11 — Historique : vivant au début du cycle
         org.cycles_lived = org0.cycles_lived + 1
@@ -361,7 +391,7 @@ func run_cycle(initial: SimulationState) -> OpResult:
 | MetabolismEngine | ξ_max, demandes complètes, productions, énergie gagnée | Allouer, écrire les stocks |
 | ResourceAllocator | Concurrence, ξ_effectif unique, consommations | Calculer les productions ou l'énergie |
 | MovementSystem | Déplacement, bornes du monde, distance | Coûts énergétiques, compteurs de direction |
-| EnergySystem | Dépenses, bilan net unique, mortalité | Calculer les gains des réactions |
+| EnergySystem | Dépenses, calcul pur du bilan net unique, mortalité énergétique | Calculer les gains des réactions ; modifier un `Organism` |
 | RandomService | Directions de renouvellement (Option 2) | Conserver un état |
 | SimulationEngine | Ordre du cycle, copie `next`, compteur de cycle | Formules métier |
 | SimulationState / SaveService | Sérialisation, restauration, contrôles de cohérence | Logique biologique |
@@ -407,7 +437,7 @@ static func move(organism: Organism, cfg: SimulationConfig) -> OpResult         
 # EnergySystem (fonctions statiques)
 static func maintenance_cost(cfg: SimulationConfig) -> OpResult                              # value : float
 static func displacement_cost(cfg: SimulationConfig, distance_m: float) -> OpResult          # value : float
-static func apply_balance(organism: Organism, reserves_debut: float, gain: float, depense: float, reserves_max: float) -> OpResult   # OK_EMPTY
+static func compute_balance(reserves_debut: float, gain: float, depense: float, reserves_max: float) -> OpResult   # value : EnergyBalanceResult (02 §3.10) ; pur, D10
 
 # RandomService (fonction statique)
 static func draw_direction(seed: int, organism_id: int, cycle: int, context_index: int) -> OpResult   # value : Vec3d unitaire (float64)
@@ -459,7 +489,7 @@ Vérifications faites par relecture croisée des signatures (§6), du pseudo-cod
 | 10 | Responsabilités sans chevauchement | Vérifié | §5 ; `resolve_concurrent()` et le calcul énergétique n'existent qu'à un seul endroit ; `allocate()` n'existe plus. |
 | 11 | Signatures = appels du pseudo-code | Vérifié | Chaque appel de §4 correspond à une signature de §6 (nombre et types d'arguments). |
 | 12 | Erreurs homogènes | Vérifié | Toute opération faillible retourne `OpResult` ; `try(r)` propage l'erreur sans valeur par défaut. |
-| 13 | Calcul pur / mutation limitée | Vérifié | Seules `commit_reactions`, `apply_renewal`, `move`, `apply_balance` et `run_cycle` mutent, et seulement `next`. |
+| 13 | Calcul pur / mutation limitée | Vérifié | Seules `commit_reactions`, `apply_renewal`, `move` et `run_cycle` mutent, et seulement `next`. `compute_balance` (D10) est pur ; `run_cycle` applique son résultat à `next` (phase 10). |
 | 14 | Neutralisation traçable, sans perte | Vérifié | §2.C, §2.E, §9.5 ; `StockReading` ; `neutralized` jamais cumulé ni stocké. |
 | 15 | Restauration sans état silencieux | Vérifié | §2.J, 02 §8.1 et §8.2 ; aucune valeur par défaut ; aucune restauration forcée. |
 | 16 | Compatibilité avec 01 et 05 | Vérifié, avec réserves | §9.1 et §9.2 ; conflits pré-existants signalés (§10). |

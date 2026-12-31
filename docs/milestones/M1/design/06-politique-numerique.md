@@ -36,6 +36,8 @@
 | Règles de neutralisation binaire sous un seuil (01 V2.5.2) | Applicables seulement à un éventuel seuil `τ > 0`, non décidé | 01 §9.3, T-07, T-14 | Sans objet en M1 |
 | Absence de clé = 0 UQS pour les stocks | **Convention de 05 V2.6.0 (validée)** | 05 §3, §5 | Non implémentée |
 | Soldes nets d'une réaction comparés exactement à `0.0` | **Choix d'implémentation de l'Implémentation 02**, non tranché par la politique | `M1_In_Progress.md`, section 3 ter | Implémenté dans `reaction_validator.gd` |
+| Comparaisons énergétiques (seuil de mortalité `reserves_finales ≤ 0`, bornage à `reserves_max`) exactes en float64, sans epsilon | **Décision utilisateur validée** (D1, M-C.DOC) ; **ne s'étend ni à la matière ni à la géométrie** | 02 §3.10 ; 03 §2.G ; ADR-0003 ; `M1_In_Progress.md`, section 1 bis | Non implémentée (`EnergySystem` absent) |
+| Débordement arithmétique d'un intermédiaire énergétique non fini | **Décision utilisateur validée** (D6, M-C.DOC) : `NUMERIC_OVERFLOW`, sans saturation ni substitution | 03 §2.G, §2.D ; ADR-0003 | Non implémentée |
 
 **Note sur les arbitrages A1 à A5** : ils proviennent de la mission de synchronisation. Ils sont documentés dans 01, 02 et 03, mais ne sont pas des décisions antérieures de l'utilisateur. Ils restent à valider humainement, comme les documents eux-mêmes.
 

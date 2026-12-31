@@ -146,11 +146,17 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests
    - Taux nul : aucun changement.
    - Taux positif : le stock évolue selon l'addition float64 définie par le contrat numérique. Le résultat doit rester fini ; tout débordement provoque une erreur `NUMERIC_OVERFLOW`, sans saturation ni publication d'un état partiel.
    - Cellule ou substance inconnue : erreur de validation.
-6. **Bilan énergétique** (01 T-02 à T-05 ; 03 §2.G) **[bloqué : `EnergySystem` non implémenté]**
-   - `reserves = clamp(reserves_debut + gain − dépense, 0, reserves_max)`, appliqué une seule fois.
+6. **Bilan énergétique** (01 T-02 à T-05 ; 02 §3.10 ; 03 §2.G, §4 phase 10) **[bloqué : `EnergySystem` non implémenté]**
+   - `EnergySystem.compute_balance(reserves_debut, gain, depense, reserves_max)` est **pur** (D10) : aucun `Organism` en entrée ; test de non-mutation des entrées scalaires et de l'état appelant.
+   - `reserves_finales = clamp(reserves_debut + gain − dépense, 0, reserves_max)`, appliqué une seule fois (T-02).
    - Maintenance prélevée même sans déplacement.
    - Déplacement contre une limite du monde : `distance_réelle` peut être nulle, coût nul.
-   - `reserves ≤ 0` : `alive = false` (T-03).
+   - `reserves_finales ≤ 0` : `alive = false` (T-03). Comparaison **exacte** en float64, sans epsilon (D1). Cas de frontière testés : `reserves_finales = 0` exactement (mort) ; valeur strictement positive la plus petite représentable (vivant).
+   - Aucun epsilon sur le bornage à `reserves_max` ni sur le seuil de mortalité (D1).
+   - Débordement : tout produit, somme ou bilan intermédiaire non fini produit `NUMERIC_OVERFLOW`, sans saturation ni valeur de substitution (D6). Grandes magnitudes finies : résultat exact attendu ou `NUMERIC_OVERFLOW`, jamais une valeur saturée.
+   - Classification des erreurs (D6, D7, D9) : `INVALID_VALUE` pour valeur fournie non finie ; `INVALID_CONFIG` pour `maintenance_cost_per_second`, `movement_cost` ou `reserves_max` invalide ; `NUMERIC_OVERFLOW` pour un intermédiaire non fini ; `INVARIANT_VIOLATION` pour incohérence interne.
+   - Atomicité (D4) : en cas d'erreur de `compute_balance`, aucun résultat partiel n'est retourné ; l'appelant ne modifie pas l'organisme. Test : comparaison profonde de l'organisme avant et après une erreur.
+   - Fixtures de test : valeurs locales explicites, non normatives (D2). Aucune valeur de production n'est testée comme valeur validée.
 7. **Abandon atomique du cycle** (03 §1.1 règle 5 et §4 ; décision humaine B) **[bloqué : `SimulationEngine` non implémenté]**
    - Une erreur dans n'importe quelle phase renvoie `ERROR`.
    - L'état `initial` reste identique après l'appel (comparaison profonde).
@@ -169,7 +175,7 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests
    - Substance inconnue : `UNKNOWN_SUBSTANCE`.
    - `cell_id` hors plage ou nombre de cellules ≠ N : `INVALID_CELL`.
    - Référence de réaction inconnue : `INVALID_CONFIG`.
-   - `reserves_max` d'un organisme différent de `config.reserves_max` : refus.
+   - `Organism` ne porte pas de champ `reserves_max` (D5) : aucun test de cohérence entre deux sources ; la seule borne testée est `config.reserves_max`.
    - Fichier source non modifié, aucun `SimulationState` retourné.
 
 Autre test à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-16 ; le clamp aux bornes du monde relève de ce composant, 01 §10.3) **[bloqué : composant non implémenté]**.
@@ -338,7 +344,8 @@ Colonne « Statut » : **Exécuté (historique)** = exécuté sur l'implémentat
 | Réactifs multiples et stœchiométrie | 05 §6.4, §6.8 | Aucun | **Bloqué : `ResourceAllocator` et `MetabolismEngine` non implémentés** ; §5.3.1, point 2 |
 | Avancement effectif unique par réaction | 03 §2.E ; 05 §6.4 | Aucun | **Bloqué : `ResourceAllocator` et `MetabolismEngine` non implémentés** ; §5.3.1, point 3 |
 | Stock exploitable en M1 (τ = 0), conservation, rejet des négatifs ; neutralisation désactivée | 01 §9.3, T-14 ; 03 §2.C, §9.5 ; τ-01 | Aucun | À écrire (`read_stock` non implémenté) ; §5.3.1, point 4 |
-| Bilan énergétique et mortalité | 01 T-02 à T-05 ; 03 §2.G | Aucun | **Bloqué : `EnergySystem` non implémenté** ; §5.3.1, point 6 |
+| Bilan énergétique pur (`compute_balance`), mortalité exacte, débordements, atomicité | 01 T-02 à T-05 ; 02 §3.10 ; 03 §2.G ; D1, D4, D6, D10 | Aucun | **Bloqué : `EnergySystem` non implémenté** ; §5.3.1, point 6 |
+| Gain métabolique agrégé et dissipation (`total_energy_gain`, `energy_dissipated`), classification D8/D9 | 03 §2.D ; D8, D9 | Aucun | **Bloqué : fonctions non implémentées** ; §5.3.1, point 6 |
 | Abandon atomique du cycle | 03 §1.1, §4 ; décision B | Aucun | **Bloqué : `SimulationEngine` non implémenté** ; §5.3.1, point 7 |
 
 ---
