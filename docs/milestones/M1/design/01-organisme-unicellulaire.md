@@ -564,7 +564,8 @@ où `quantité_exploitable` est dérivée de la quantité réelle comptable apr�
 
 **Étape 4 — Allocation proportionnelle des quantités de réaction**
 
-- Si `D_s == 0` (à tolérance flottante près à définir à l'implémentation) : `f_s = 0` (aucun calcul de division par zéro ; `ξ_alloué_i,r,s = 0`).
+- Si `D_s == 0` (aucune demande positive pour `s`) : `f_s = 0`, sans aucun calcul de division ; `ξ_alloué_i,r,s = 0`.
+- En M1 (décision τ = 0), toute demande positive `D_s > 0` est **exploitable, même très petite** : aucune tolérance ni seuil n'annule une demande positive. `D_s == 0` est une égalité exacte, sans tolérance (05 §6.3).
 - Si `0 < D_s ≤ Q_s` : chaque organisme obtient sa demande complète (`ξ_alloué_i,r,s = ξ_max_i,r`).
 - Si `D_s > Q_s` : `f_s = Q_s / D_s` et `ξ_alloué_i,r,s = ξ_max_i,r × f_s`.
 
@@ -581,6 +582,14 @@ où `quantité_exploitable` est dérivée de la quantité réelle comptable apr�
 Débit unique sur `ξ_effectif_i,r` ; produits marqués indisponibles pour le cycle en cours.
 
 **Limite assumée (non-optimalité)** : cette allocation est conservatrice et ne garantit pas l'utilisation maximale possible des ressources disponibles au sein d'un même cycle. Les quantités non consommées restent dans le stock et sont disponibles au cycle suivant.
+
+**Recalage numérique des facteurs (correction explicite, non tolérance ; décisions M-B.1 et M-B.2).** En arithmétique float64, le calcul des étapes 3 à 5 peut produire une consommation `C_total(s) = Σ ξ_effectif × coefficient` supérieure de quelques unités d'arrondi à `Q_s`, alors que la quantité exacte satisfait `C_total(s) ≤ Q_s`. L'implémentation applique alors un recalage déterministe :
+1. seuls les facteurs `f_s` des substances pour lesquelles `C_total(s) > Q_s` sont réduits, par un pas multiplicatif fixe, **sans jamais être augmentés** ;
+2. les avancements effectifs et les consommations sont **entièrement recalculés** à partir des facteurs corrigés ; la consommation finale n'est jamais corrigée directement ;
+3. le recalage est répété jusqu'à ce que tous les couples respectent `C_total(s) ≤ Q_s` exactement, dans une **borne de passes** dérivée du nombre de demandes concurrentes sur chaque substance (05 §6.5). Cette borne est une **limite opérationnelle d'arrêt** : elle n'est pas une preuve générale de convergence ;
+4. le recalage **n'est pas une tolérance** : aucun seuil n'est introduit, et une consommation supérieure au stock n'est jamais acceptée ;
+5. le recalage **ne modifie pas les stocks** ; il n'agit que sur les avancements et consommations calculés, avant la mise à jour unique de la phase réactionnelle ;
+6. si la borne est atteinte sans que `C_total(s) ≤ Q_s` soit établi, le calcul **échoue** (erreur `INVARIANT_VIOLATION`) : aucun succès non vérifié n'est produit.
 
 #### Ordre de calcul, absence de priorité et arithmétique flottante
 

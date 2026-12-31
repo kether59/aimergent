@@ -5,7 +5,7 @@
 # énergie. Les produits n'entrent pas dans le calcul.
 # Règles : limite_debit = 0 -> 0 ; limite NaN, négative ou infinie -> INVALID_VALUE ; absence de clé = 0 UQS ;
 # stock enregistré négatif, NaN ou infini -> INVARIANT_VIOLATION (jamais ramené à zéro) ;
-# identifiant de substance < 1 -> INVALID_VALUE ; tout intermédiaire non fini -> NUMERIC_OVERFLOW.
+# identifiant de substance < 1 -> INVALID_CONFIG (réaction) ; tout intermédiaire non fini -> NUMERIC_OVERFLOW.
 # Précondition (non revérifiée ici) : réaction validée par ReactionValidator (doublons interdits).
 
 class_name TestMetabolismEngine
@@ -93,10 +93,10 @@ func run_test(t: TestHarness) -> void:
 	_check_error(t, engine.compute_xi_max(_reaction([[1, 2.0]], -1.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "limite négative")
 	_check_error(t, engine.compute_xi_max(_reaction([[1, 2.0]], INF), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "limite infinie")
 
-	# 16-19. Coefficients nul, NaN, négatif, infini : INVALID_VALUE.
-	_check_error(t, engine.compute_xi_max(_reaction([[1, 0.0]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "coefficient 0")
+	# 16-19. Coefficient nul ou négatif : INVALID_CONFIG (réaction) ; NaN ou infini : INVALID_VALUE (03 §2.B).
+	_check_error(t, engine.compute_xi_max(_reaction([[1, 0.0]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_CONFIG, "coefficient 0")
 	_check_error(t, engine.compute_xi_max(_reaction([[1, NAN]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "coefficient NaN")
-	_check_error(t, engine.compute_xi_max(_reaction([[1, -1.0]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "coefficient négatif")
+	_check_error(t, engine.compute_xi_max(_reaction([[1, -1.0]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_CONFIG, "coefficient négatif")
 	_check_error(t, engine.compute_xi_max(_reaction([[1, INF]], 10.0), _cell({1: 10.0})), OpResult.ErrorCategory.INVALID_VALUE, "coefficient infini")
 
 	# 20. Coefficient d'un type non numérique : INVALID_TYPE.
@@ -127,10 +127,10 @@ func run_test(t: TestHarness) -> void:
 
 	# 29-30. Identifiant nul ou négatif : INVALID_VALUE, dictionnaire non consulté (cellule intacte).
 	var cell_id0: Cell = _cell({1: 10.0})
-	_check_error(t, engine.compute_xi_max(_reaction([[0, 2.0]], 10.0), cell_id0), OpResult.ErrorCategory.INVALID_VALUE, "identifiant 0")
+	_check_error(t, engine.compute_xi_max(_reaction([[0, 2.0]], 10.0), cell_id0), OpResult.ErrorCategory.INVALID_CONFIG, "identifiant 0")
 	t.ok(cell_id0.substances == {1: 10.0}, "identifiant 0 : cellule non modifiée")
 	var cell_idneg: Cell = _cell({1: 10.0})
-	_check_error(t, engine.compute_xi_max(_reaction([[-1, 2.0]], 10.0), cell_idneg), OpResult.ErrorCategory.INVALID_VALUE, "identifiant négatif")
+	_check_error(t, engine.compute_xi_max(_reaction([[-1, 2.0]], 10.0), cell_idneg), OpResult.ErrorCategory.INVALID_CONFIG, "identifiant négatif")
 	t.ok(cell_idneg.substances == {1: 10.0}, "identifiant négatif : cellule non modifiée")
 
 	# 31. Entrée de réactif mal formée (trois éléments) : INVALID_CONFIG.

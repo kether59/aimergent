@@ -156,7 +156,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 1. **Tolérances numériques** : deux sujets distincts.
    - **Décidé — τ-01 (2026-12-30, ADR-0002)** : seuil de neutralisation `τ = 0` en M1 ; toute quantité strictement positive, finie et valide est exploitable ; stock négatif = violation d'invariant, jamais corrigé ; neutralisation des petites quantités désactivée en M1. Cette décision résout `read_stock` pour les stocks et la convention `stock = τ`.
-   - **Encore ouvert** (bloquant pour `commit_reactions` et ses tests) : tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` ; tolérances des bilans matière et énergie ; valeur de `ε_dir` ; règles de dépassement dus aux arrondis. **Aucune valeur n'est inventée.** À finaliser avant l'implémentation du composant concerné (01 §9.3, 03 §10.1). Synthèse : `design/06-politique-numerique.md`.
+   - **Encore ouvert** (bloquant pour `commit_reactions` et ses tests) : tolérance d'arrondi de `stock_final ≥ 0` ; tolérances des bilans matière et énergie ; valeur de `ε_dir`. (`C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné, 01 §9.3, décision M-B.2.) **Aucune valeur n'est inventée.** À finaliser avant l'implémentation du composant concerné (01 §9.3, 03 §10.1). Synthèse : `design/06-politique-numerique.md`.
 2. **Asphyxie** (sujet 7) : périmètre M1 et seuil de mortalité associé non arbitrés.
 3. **Catégorie d'erreur d'une référence de réaction inconnue** : `INVALID_CONFIG` retenu (catégorie existante). Aucune catégorie `UNKNOWN_REACTION` n'a été ajoutée ; à confirmer (03 §10.11).
 4. **Dérivation des identifiants RNG** : fonction de dérivation non fixée, à documenter à l'implémentation (01 §12, 03 §2.I).
@@ -190,7 +190,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 ## 6. Points bloquants
 
-- **Implémentation 04** : non entamée. Le seuil τ est décidé (τ = 0, τ-01, ADR-0002) ; restent bloquants les points ouverts du point 1 de la section 5 (tolérance d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0`, `ε_dir`, bilans). Aucune valeur inventée.
+- **Implémentation 04** : non entamée. Le seuil τ est décidé (τ = 0, τ-01, ADR-0002) ; restent bloquants les points ouverts du point 1 de la section 5 (tolérance d'arrondi de `stock_final ≥ 0`, `ε_dir`, bilans ; `C_total ≤ Q` résolu par recalage, M-B.2). Aucune valeur inventée.
 - **Validation documentaire** : aucun point bloquant. Les décisions nécessaires sont tranchées (A, B, C, D).
 - **Implémentation** : `EnvironmentGrid.read_stock` n'est plus bloqué par le seuil τ (τ = 0, ADR-0002) ; il reste à implémenter, avec ses tests. `EnvironmentGrid.commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (point 1 de la section 5) et par l'allocation, avec ses tests.
 - **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Non chargé par les runners, non modifié dans cette mission ; à corriger ou supprimer avant son utilisation.

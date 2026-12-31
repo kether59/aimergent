@@ -194,6 +194,8 @@ Garanties :
 
 La méthode ne garantit **pas** l'utilisation maximale des stocks. Elle peut laisser des quantités inutilisées lorsqu'un autre réactif limite une réaction. Cette non-optimalité est intentionnelle pour M1.
 
+**Recalage numérique (décision M-B.1).** En float64, la preuve exacte ci-dessus n'est pas garantie par le calcul : `C_total` peut dépasser `Q` d'un ulp lorsque `f < 1`. Le calcul applique alors une réduction explicite et déterministe de `f` (pas multiplicatif fixe, jamais une augmentation), puis recalcule l'ensemble des avancements et consommations, dans une boucle bornée. La sortie n'est acceptée que si `C_total ≤ Q` est vérifié exactement ; au-delà de la borne de passes (`2·N + 4` par couple, `N` = nombre de réactifs touchant le couple), l'erreur est `INVARIANT_VIOLATION`. **Réserve :** cette borne est une limite opérationnelle d'arrêt, justifiée au premier ordre et soutenue par des campagnes empiriques ; ce n'est pas une preuve générale de convergence. Un dépassement de la borne produit une erreur, jamais un résultat non vérifié. Justification de la borne : l'erreur relative d'arrondi d'une consommation est de l'ordre de `(2N+3)·2^-53`, et chaque réduction abaisse le facteur d'environ `2·2^-53` ; il faut donc environ `N+2` réductions, la borne en prend le double. Ce n'est ni une tolérance, ni un clamp, ni une modification du stock.
+
 ### 6.6 Exemple A — Réaction à deux réactifs
 
 Réaction : 2 UQS de A et 1 UQS de B par UR. Stock exploitable : A = 10, B = 2 UQS. `limite_debit` non contraignante.

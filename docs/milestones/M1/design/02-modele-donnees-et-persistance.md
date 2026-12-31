@@ -263,6 +263,7 @@ var substance_id: int
 var coefficient: float
 
 # Quantité nécessaire pour l'avancement demandé : d(i,r,s) = xi_max × coefficient (UQS/cycle, fini, ≥ 0).
+# Champ informatif : l'allocateur recalcule d à partir de xi_max et coefficient et n'utilise jamais ce champ (décision M-B.1).
 var required_quantity: float
 ```
 
