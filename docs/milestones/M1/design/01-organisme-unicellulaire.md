@@ -119,8 +119,9 @@ Structure de données conceptuelle. L'implémentation GDScript précisera les ty
 | `direction` | `Vec3d` (float64, unitaire, §9.0) | — | Direction du mouvement actuelle. | Selon l'origine : configuration (Cas A) ou RNG (Cas B) — voir §10.2. Toujours normalisée avant utilisation effective. | Renouvelée à expiration du compteur de persistance selon §10.2. |
 | `direction_cycles_remaining` | int | cycles | Cycles restants avant renouvellement de direction. | `direction_persistence_cycles` à la création. | Décrémenté chaque cycle ; remis à `direction_persistence_cycles` à chaque renouvellement. |
 | **réserves énergétiques** | | | | | |
-| `reserves` | float | unités énergie (UE) | Énergie stockée disponible. | Initialisé à `reserves_initiales` (voir §15.1). | Δréserves = E_récupérée − E_dépensée, bornée dans [0, reserves_max]. |
-| `reserves_max` | float | UE | Capacité maximale de stockage. | Paramètre de simulation (voir §15.1). | Fixe. |
+| `reserves` | float | unités énergie (UE) | Énergie stockée disponible. | Initialisé à `reserves_initiales` (voir §15.1). | Δréserves = E_récupérée − E_dépensée, bornée dans [0, `SimulationConfig.reserves_max`]. |
+
+**Capacité de stockage (décision D5).** L'organisme ne possède pas de champ `reserves_max`. La capacité maximale de stockage est un paramètre de `SimulationConfig` (§15.1) et son unique source normative. Elle borne les réserves de tous les organismes, sans copie dans l'état vivant d'un organisme.
 | **métabolisme** | | | | | |
 | `reactions` | liste de réactions | — | Liste des réactions métaboliques que l'organisme peut effectuer. | Définie par la configuration de l'espèce/scénario. | Fixe en M1 (pas d'évolution métabolique). |
 
@@ -936,7 +937,7 @@ S-01 couvre les niveaux **1 à 3** de §13.2 (validation stœchiométrique de la
 | `movement_speed` | float | m/s | `≥ 0`, fini | — | Provisoire |
 | `movement_cost` | float | UE/m | `≥ 0`, fini | 1,0 | Provisoire |
 | `reserves_initiales` | float | UE | `> 0`, fini, `≤ reserves_max` | À définir | Provisoire |
-| `reserves_max` | float | UE | `> 0`, fini | 500,0 | Provisoire |
+| `reserves_max` | float | UE | `> 0`, fini | 500,0 | Provisoire (paramètre de `SimulationConfig`, source unique, D5 ; valeur non validée, D2) |
 | `cell_size` | float | m | `> 0`, fini | — | À valider (grille §9.1) |
 | `world_min` | `Vec3d` (float64) | m | — | — | À valider (grille §9.1) |
 | `world_max` | `Vec3d` (float64) | m | `> world_min` composante par composante | — | À valider (grille §9.1) |

@@ -18,10 +18,12 @@
 #   - Le message d'erreur contient toujours l'identifiant de la réaction concernée.
 #
 # Catégories utilisées (existantes dans OpResult, aucune ajoutée) :
-#   INVALID_VALUE   : valeur non finie, négative ou hors bornes ; registre ou réaction nulle ;
+#   INVALID_VALUE   : valeur énergétique non finie ; registre ou réaction nulle ;
 #   INVALID_TYPE    : entrée mal formée, identifiant non entier, coefficient non numérique ;
 #   INVALID_CONFIG  : absence de réactif/produit, coefficient ≤ 0, doublon, soldes nets, ΔG incohérent,
-#                     conditions non vides, reaction_id dupliqué ;
+#                     conditions non vides, reaction_id dupliqué ; paramètres énergétiques négatifs
+#                     ou hors bornes (energie_attribuee_par_UR < 0, fraction_recuperee hors [0, 1],
+#                     limite_debit < 0) : D7 ;
 #   UNKNOWN_SUBSTANCE : substance_id non déclaré dans le registre.
 
 class_name ReactionValidator
@@ -116,17 +118,17 @@ func _check_numeric(reaction: MetabolicReaction) -> OpResult:
 	if not is_finite(energy):
 		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "énergie attribuée non renseignée ou non finie")
 	if energy < 0.0:
-		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "énergie attribuée négative")
+		return _fail(OpResult.ErrorCategory.INVALID_CONFIG, rid, "énergie attribuée négative (D7)")
 	var fraction: float = reaction.fraction_recuperee
 	if not is_finite(fraction):
 		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "fraction récupérée non renseignée ou non finie")
 	if fraction < 0.0 or fraction > 1.0:
-		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "fraction récupérée hors de [0, 1]")
+		return _fail(OpResult.ErrorCategory.INVALID_CONFIG, rid, "fraction récupérée hors de [0, 1] (D7)")
 	var limit: float = reaction.limite_debit
 	if not is_finite(limit):
 		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "limite de débit non renseignée ou non finie")
 	if limit < 0.0:
-		return _fail(OpResult.ErrorCategory.INVALID_VALUE, rid, "limite de débit négative")
+		return _fail(OpResult.ErrorCategory.INVALID_CONFIG, rid, "limite de débit négative (D7)")
 	return OpResult.ok_empty()
 
 

@@ -15,7 +15,7 @@ Cette section recense toutes les structures de données nécessaires au fonction
 |-------|-------------|------------|
 | **Substance** | Identité d'une matière chimique dans le registre global. | `id: int`, `name: String`, `formula: String = ""`, `unit: "UQS"` |
 | **MetabolicReaction** | Réaction métabolique configurable, consommant/produisant des substances. | `reaction_id: int`, `reactants: Array[Array]`, `products: Array[Array]`, `has_delta_g_reaction: bool = false`, `delta_g_reaction: float = 0.0`, `delta_g_type: DeltaGType = DeltaGType.ABSENT`, `delta_g_conditions: String = ""`, `energie_attribuee_par_UR: float`, `fraction_recuperee: float`, `conditions: Array<String>`, `limite_debit: float` |
-| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vec3d`, `direction: Vec3d`, `direction_cycles_remaining: int`, `reserves: float`, `reserves_max: float`, `reactions: Array[int]` (références vers `MetabolicReaction`) |
+| **Organism** | État vivant d'un individu unicellulaire. | `id: int`, `alive: bool`, `cycles_lived: int`, `position: Vec3d`, `direction: Vec3d`, `direction_cycles_remaining: int`, `reserves: float`, `reactions: Array[int]` (références vers `MetabolicReaction`). `reserves_max` n'est pas un champ de `Organism` (D5) : la borne est `SimulationConfig.reserves_max`. |
 | **Cell** | Stockage local des quantités de substances dans une grille discrète. | `substances: Dictionary[int, float]` (clé : substance_id ; valeur : quantité comptable en UQS ; absence de clé = 0 UQS ; valeurs finies et ≥ 0 ; substance_id doit exister dans le registre) |
 | **AquaticEnvironment** | Description du volume aquatique et de sa grille spatiale. | `world_min: Vec3d`, `world_max: Vec3d`, `grid_origin: Vec3d`, `cell_size: float`, `grid_dims: Vector3i`, `cells: Array[Cell]` |
 | **SimulationConfig** | Paramètres statiques de la simulation (déterminisme, physiques, etc.). | `dt: float`, `movement_speed: float`, `movement_cost: float`, `direction_persistence_cycles: int`, `maintenance_cost_per_second: float`, `reserves_initiales: float`, `reserves_max: float`, `seed: int`, `substances: Array[Substance]` (registre), `grid: AquaticEnvironment` (géométrie seule), `reactions: Array[MetabolicReaction]`, `initial_stocks: Dictionary[int, Dictionary]`, `renewal_rates: Dictionary[int, Dictionary]` |
@@ -174,8 +174,8 @@ var direction_cycles_remaining: int
 # Réserves énergétiques courantes (UE).
 var reserves: float
 
-# Capacité maximale de stockage (UE), fixe pour la configuration.
-var reserves_max: float
+# Pas de champ `reserves_max` (D5) : la seule source normative est `SimulationConfig.reserves_max`,
+# passée en paramètre au calcul du bilan (03 §2.G, `compute_balance`).
 
 # IDs des réactions que l'organisme peut exécuter.
 # Ces références sont résolues via SimulationConfig.
@@ -224,7 +224,7 @@ var movement_cost: float                   # UE/m (≥0)
 var direction_persistence_cycles: int      # cycles (≥1)
 var maintenance_cost_per_second: float     # UE/s (≥0)
 var reserves_initiales: float              # UE (>0, ≤ reserves_max)
-var reserves_max: float                    # UE (>0)
+var reserves_max: float                    # UE (>0, fini) ; source normative unique de la capacité de stockage (D5)
 var seed: int                              # graine de simulation
 var substances: Array[Substance]           # registre des substances (identifiants uniques) ; restauré depuis config.substances (§8)
 var grid: AquaticEnvironment                      # géométrie (world_min, world_max, grid_origin, cell_size, grid_dims) ; AquaticEnvironment.cells reste vide dans la configuration
@@ -341,6 +341,26 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 # Invariants : stock_real = exploitable + neutralized ; 0 ≤ exploitable ≤ stock_real ; neutralized ≥ 0.
 ```
 
+### 3.10 Résultat du bilan énergétique (contrat D10, proposition documentaire)
+
+Traduction documentaire de la décision D10 (option B) : `EnergySystem` effectue un calcul pur et ne modifie aucun `Organism`. Le calcul retourne un `OpResult` dont `value` est un `EnergyBalanceResult`. Ce nom est une proposition de traduction documentaire, non un nom de code existant. Le `OpResult` porte déjà le statut et la catégorie d'erreur, donc `EnergyBalanceResult` ne contient que les valeurs du bilan et ne duplique pas `OpResult`.
+
+```gdscript
+class_name EnergyBalanceResult
+
+# Réserves finales après le bilan unique et le bornage à [0, reserves_max] (UE, float64).
+var reserves_finales: float
+
+# État vivant final : false si reserves_finales <= 0 (règle de mortalité 01 §8.2, T-03 ; comparaison exacte, D1).
+var alive: bool
+```
+
+- Le surplus au-delà de `reserves_max` n'est pas exposé (non justifié par D10 à ce stade).
+- `compute_balance` ne reçoit pas `Organism` : il reçoit `reserves_debut`, `gain`, `depense` et `reserves_max` (03 §2.G).
+- Le composant appelant applique le résultat à l'organisme de façon atomique (D4, 03 §4).
+- Erreurs et classification : voir 03 §2.G et D9 (`INVALID_VALUE`, `INVALID_CONFIG`, `NUMERIC_OVERFLOW`).
+- Statut : **documenté, non implémenté**.
+
 ---
 
 > **Guideline** : `Resource` est utilisé pour `SimulationConfig` et les définitions de substances/reactions statiques (voir §4 choix des types GDScript). Les instances `Organism`, `Cell` et `SimulationState` héritent de `RefCounted` par défaut (le comportement par défaut de GDScript) et sont manipulées en mémoire pendant l'exécution. `Node` n'est jamais utilisé pour représenter un organisme (§5).
@@ -370,7 +390,6 @@ var neutralized: float   # UQS : stock_real − exploitable ; ∈ {0, stock_real
 | `direction` | `Vec3d` (float64) | unitaire | Norme ≈ 1 tolérée (ε_dir). |
 | `direction_cycles_remaining` | `int` | cycles | Décrémenté chaque cycle. |
 | `reserves` | `float` | UE | Borné dans [0, reserves_max] via clamp unique (§6.5). |
-| `reserves_max` | `float` | UE | Fixe, issu de `SimulationConfig`. |
 | `dt` | `float` | s | >0, finie ; `1.0 / 30.0` s par défaut (expression conforme à §6.1). |
 | `movement_speed` | `float` | m/s | ≥ 0. |
 | `movement_cost` | `float` | UE/m | ≥ 0. |
@@ -476,9 +495,9 @@ Règles d'identifiants et d'absence :
      - Présent → `delta_g_type` **obligatoire**.
      - `delta_g_type == CONDITIONAL` → `delta_g_conditions` **obligatoire et non vide**.
      - `delta_g_type == STANDARD_BIOCHEMICAL` → `delta_g_conditions` doit être absent (champ renseigné alors rejet).
-   - `energie_attribuee_par_UR ≥ 0`. Valeur négative → rejet.
-   - `fraction_recuperee ∈ [0, 1]`. Hors intervalle → rejet.
-   - `limite_debit ≥ 0`. Négatif → rejet.
+   - `energie_attribuee_par_UR ≥ 0`. Valeur négative → rejet `INVALID_CONFIG` (D7). Valeur non finie → `INVALID_VALUE` (rejet de saisie).
+   - `fraction_recuperee ∈ [0, 1]`. Hors intervalle → rejet `INVALID_CONFIG` (D7).
+   - `limite_debit ≥ 0`. Négatif → rejet `INVALID_CONFIG` (D7) ; non fini → `INVALID_VALUE`.
    - `conditions` liste doit être vide en M1. Non vide → rejet.
 3. **AquaticEnvironment** : contraintes géométriques (§9.1) et numériques (finies, `world_min < world_max`, `grid_origin = world_min` exactement (convention M1), couverture vérifiée). Tout débordement intermédiaire (`NaN`, `±∞`) → rejet avant simulation.
 4. **SimulationConfig** : vérification de cohérence (ex. `reserves_initiales ≤ reserves_max`, `dt > 0`, etc.) ; `initial_stocks` et `renewal_rates` : quantités/taux finies et ≥ 0 ; `initial_stocks` : quantité absente = 0 UQS ; `renewal_rates` : taux en UQS/cycle, 0 = absence de renouvellement.
@@ -577,7 +596,6 @@ Statut : format retenu par la décision humaine A (§7.2). Une sauvegarde est **
       "direction": {"x": "0000000000000000", "y": "3ff0000000000000", "z": "0000000000000000"},
       "direction_cycles_remaining": 5,
       "reserves": "407561999999999a",
-      "reserves_max": "407f400000000000",
       "reactions": [101]
     }
   ],
@@ -648,7 +666,7 @@ Toute restauration ou sauvegarde non conforme est **refusée** : `OpResult` en `
 4. Réactions : validation complète (01 §5.1, T-17) ; chaque référence `substance_id` est dans `config.substances` ; chaque `organisms[].reactions` est dans `config.reactions`.
 5. Géométrie : validée selon 01 §9.1 ; `environment.cells` a exactement N entrées.
 6. Dictionnaires `initial_stocks`, `renewal_rates`, `cells[i].substances` : `cell_id` dans [0, N−1] ; `substance_id` dans le registre ; valeurs finies et ≥ 0.
-7. Organismes : identifiants uniques ; positions finies et dans le volume ; réserves dans [0, reserves_max] ; `reserves_max` égal à `config.reserves_max` ; direction unitaire.
+7. Organismes : identifiants uniques ; positions finies et dans le volume ; réserves dans [0, reserves_max] avec `reserves_max = config.reserves_max` (D5, source unique : aucun champ `reserves_max` n'est stocké dans l'organisme) ; direction unitaire.
 8. Invariants d'état : chaque stock fini et ≥ 0 (`verify_invariants`).
 9. Si toutes les étapes réussissent, l'état est construit. Sinon : refus.
 

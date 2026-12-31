@@ -32,7 +32,7 @@ Le projet se compose de 8 moteurs principaux, dont les décisions sont document�
 
 ## Références rapides
 
-- **Décisions architecturales** : ADR-0001 (`docs/adr/0001-architecture-m0.md`).
+- **Décisions architecturales** : ADR-0001 (`docs/ADR/0001-architecture-m0.md`).
 - **Validation M0** : `docs/milestones/M0/M0_Validated.md`.
 - **Conception M1** : `docs/milestones/M1/M1_In_Progress.md`.
 - **Philosophie** : `AGENTS.md`.
@@ -40,7 +40,7 @@ Le projet se compose de 8 moteurs principaux, dont les décisions sont document�
 
 ## Liens internes
 
-- Tous les ADR sont dans `docs/adr/`.
+- Tous les ADR sont dans `docs/ADR/`.
 - Les milestones sont dans `docs/milestones/`.
 - Vue d'ensemble du projet : `AGENTS.md`.
 

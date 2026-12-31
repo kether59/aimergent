@@ -1,7 +1,7 @@
 # AIMERGENT — CONCEPTION ET SUIVI M1
 
 **Date** : 2026-12-30 (dernière mise à jour : clôture documentaire de la synchronisation float64, commits `622f1e3` et `e75041c` ; historique précédent : stabilisation après l'Implémentation 03, commit `e556073`)
-**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` n'est plus bloqué par le seuil de neutralisation (τ = 0, ADR-0002, décision τ-01) ; il reste à implémenter. `commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (section 5, point 1) et par l'absence d'allocateur. Dernier commit de l'Implémentation 03 : `e556073` (corrections et CI), présent sur `origin/main`. CI `ci.yml` **réussie** sur ce commit (run 52779120203). Implémentation 03 **réalisée, non déclarée validée** : validation humaine en attente.
+**Étape** : Implémentation 03 — environnement : géométrie, indexation, renouvellement et invariants (`AquaticEnvironment`, `Cell`, `EnvironmentGrid`). Implémentation 02 clôturée. `read_stock` est implémenté (M-A) et n'est plus bloqué par le seuil de neutralisation (τ = 0, ADR-0002, décision τ-01). `commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (section 5, point 1) et par l'absence d'allocateur. Dernier commit de l'Implémentation 03 : `e556073` (corrections et CI), présent sur `origin/main`. CI `ci.yml` **réussie** sur ce commit (run 52779120203). Implémentation 03 **réalisée, non déclarée validée** : validation humaine en attente.
 **Implémentation** : 01 à 03 réalisées ; Implémentation 03 commitée (`8bf7c77`, puis `e556073` avec les corrections et la CI). Aucune implémentation n'est déclarée validée. Synchronisation documentaire du contrat float64 : modifications et relecture intégrale effectuées sur 01, 02, 03 et 04 (points 19 et 20), commitées (`622f1e3`, puis corrections finales de 04 dans `e75041c`) ; validation humaine non accordée ; migration du code non commencée. Le code de production des Implémentations 01, 02 et 03 existe dans `src/` (`src/core/op_result.gd`, `src/data/substance.gd`, `src/data/substance_registry.gd`, `src/data/metabolic_reaction.gd`, `src/validation/reaction_validator.gd`). Le reste de M1 (métabolisme, environnement, allocation, cycle, persistance, etc.) n'est **pas** implémenté. Les fixtures de `tests/` restent inchangées.
 
 ---
@@ -14,6 +14,24 @@
 | **B — Gestion des erreurs** | Toute erreur d'une phase du cycle invalide le cycle complet. Aucun état partiel publié, état précédent intact, aucune poursuite en mode dégradé, erreur propagée au `SimulationEngine` avec catégorie et contexte. | 02 §6.3 ; 03 §1.1, §4 |
 | **C — Restauration forcée supprimée** | Toute sauvegarde invalide, incomplète ou incompatible est refusée. Aucun champ obligatoire n'est complété par une valeur par défaut. Un futur outil de diagnostic sera conçu séparément. | 02 §8.1, §8.2 ; 03 §2.J |
 | **D — Indexation des cellules** | `cell_id = x + grid_dims.x * (y + grid_dims.y * z)`, identique partout. Aucune autre convention. | 02 §5.5, §12 ; 03 §1.1 (règle 7) ; 05 §3 |
+
+### 1 bis. Décisions énergétiques M1 (synchronisation M-C.DOC, 2026-12-31)
+
+Validées par le propriétaire du projet ; reportées dans 02 §3.10, 03 §2.D, §2.G, §4, §6 et 04 §5.3.1 ; formalisées dans `docs/ADR/0003-contrats-energetiques-m1.md` (ACCEPTED).
+
+| Décision | Contenu | Où c'est appliqué |
+|----------|---------|-------------------|
+| **D1 — Tolérance énergétique** | Comparaisons énergétiques exactes en float64, sans epsilon (seuil de mortalité, bornage). Ne s'étend ni à la matière ni à la géométrie. | 03 §2.G ; 04 §5.3.1 point 6 ; 06 §2 |
+| **D2 — Paramètres énergétiques** | Aucune valeur de production fixée. Fixtures locales non normatives. `dt = 1/30 s` inchangé. | 03 §2.G ; 04 §5.3.1 |
+| **D4 — Atomicité du bilan** | Calcul et validation complets avant toute mutation ; application atomique par l'appelant ; erreur = cycle abandonné. | 03 §2.G, §4 phase 10 |
+| **D5 — `reserves_max` unique** | `SimulationConfig.reserves_max` seule source normative ; `Organism.reserves_max` supprimé. | 02 §3.3, §3.6, §6.2 ; 03 §2.G, §6 |
+| **D6 — Débordements énergétiques** | `NUMERIC_OVERFLOW` pour tout intermédiaire non fini ; aucune saturation. | 03 §2.G, §2.D ; 04 §5.3.1 point 6 |
+| **D7 — Paramètres de réaction en configuration** | `INVALID_CONFIG` pour énergie négative, `fraction_recuperee` hors `[0, 1]`, `limite_debit` négative. | 02 §6.1 ; 03 §2.B |
+| **D8 — Cellule de début de cycle** | Demandes uniquement pour la cellule de début de cycle ; `total_energy_gain` agrège sans double comptage. | 03 §2.D |
+| **D9 — Catégories des calculs métaboliques** | Argument mal formé ou incohérent avec un autre argument `INVALID_REQUEST` (dont `reaction_id` discordant dans `energy_dissipated`) ; valeur invalide à la frontière `INVALID_VALUE` ; configuration `INVALID_CONFIG` ; débordement `NUMERIC_OVERFLOW` ; incohérence interne de `AllocationResult`, dont `xi_effective` négatif ou non fini, `INVARIANT_VIOLATION`. | 03 §2.D |
+| **D10 — Calcul pur de `EnergySystem`** | `compute_balance(reserves_debut, gain, depense, reserves_max) -> OpResult` (valeur : `EnergyBalanceResult`) ; aucun `Organism` en entrée ; application par l'appelant. | 02 §3.10 ; 03 §2.G, §6 |
+
+Règle existante conservée : **D3 — mortalité** (01 §8.2, T-03) : `reserves_finales ≤ 0` ⇒ `alive = false`. Pas d'asphyxie directe en M1.
 
 Décisions de conception antérieures, confirmées :
 
@@ -47,7 +65,7 @@ Légende des statuts de conception : **validée** (décision ou document validé
 |---|-------|------------|----------------|-----------------|----------------|
 | 1 | Structure d'un organisme | **Validée** (01 V2.5.2 ; structure `Organism` en 02 §3.3) | Non commencée | Aucun | T-01, T-12, T-13 (01) |
 | 2 | Sources nutritives et substances (stocks, renouvellement, allocation) | **Validée** (05 V2.6.0) ; registre et persistance **prêts pour validation** (02, 03) | **Partielle** : `Substance`, `SubstanceRegistry`, `OpResult` implémentés (Implémentation 01, §3 bis). Stocks, renouvellement, allocation : non implémentés | `TestOpResult`, `TestSubstances`, `TestSubstanceRegistry` : 77 assertions au total pour les trois suites, PASS, sur les classes de production | Stocks (`Cell`, `EnvironmentGrid`), renouvellement, allocation (04 §5.3) |
-| 3 | Modèle énergétique (`ΔR = gain − dépense`, maintenance, déplacement, seuil de mortalité) | **Validée** (01 §6, T-02 à T-05) ; `EnergySystem` **prêt pour validation** (03 §2.G) | Non commencée | Aucun | Bilan énergétique, mortalité (04 §5.3) |
+| 3 | Modèle énergétique (`ΔR = gain − dépense`, maintenance, déplacement, seuil de mortalité) | **Validée** (01 §6, T-02 à T-05) ; contrat **révisé** par D1, D4, D5, D6, D10 (`compute_balance` pur, 02 §3.10, 03 §2.G) ; **prêt pour validation** après synchronisation M-C.DOC | Non commencée (`EnergySystem`, `total_energy_gain`, `energy_dissipated` non implémentés) | Aucun | Bilan énergétique, mortalité (04 §5.3.1 point 6) |
 | 4 | Modèle simplifié de matière (absorbée, assimilée, perdue) | **Validée** (01 §9.3, 05 §6) | Non commencée | Aucun | Bilan matière, neutralisation (04 §5.3) |
 | 5 | Cycle fixe à 30 Hz | Ordre du cycle **validé** (01 §11.1) ; pseudo-code `run_cycle` **prêt pour validation** (03 §4) | Non commencée | Aucun | Abandon atomique, déterminisme (04 §5.3) |
 | 6 | Règles de mouvement | **Validée** (01 §10, T-05, T-16) ; `MovementSystem` **prêt pour validation** (03 §2.F) | Non commencée | Aucun | `MovementSystem.move` (04 §5.3) |
@@ -141,6 +159,19 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 ---
 
+## 3 quinquies. Synchronisation documentaire énergétique (M-C.DOC, 2026-12-31)
+
+Périmètre : documentaire uniquement. Aucun code ni test modifié. Aucune implémentation M-C.1 ou M-C.2 démarrée.
+
+- **Décisions validées et reportées** : D1, D2, D4, D5, D6, D7, D8, D9, D10 (section 1 bis) ; D3 conservée.
+- **Règles déjà spécifiées (documentées, non implémentées)** : bilan `reserves = clamp(reserves_debut + gain − dépense, 0, reserves_max)` (T-02) ; mortalité `reserves ≤ 0` (T-03) ; ordre des phases 7 à 10 (03 §4) ; dissipation non stockée.
+- **Fonctionnalités implémentées (relevant de l'énergie)** : `MetabolicReaction` (champs énergétiques) ; `ReactionValidator` (validation énergétique, catégories à harmoniser, point 20 bis d) ; `MetabolismEngine.compute_xi_max` et `build_request` ; `ResourceAllocator` (branche `m1-impl-03-allocation`, fusionnée dans `origin/main` via PR #6 selon le propriétaire du projet).
+- **Documentées mais non implémentées** : `EnergySystem` (`maintenance_cost`, `displacement_cost`, `compute_balance`) ; `MetabolismEngine.total_energy_gain`, `energy_dissipated`, `build_requests`, `compute_productions` ; `Organism` ; `SimulationConfig` ; `MovementSystem` ; `SimulationEngine` ; `commit_reactions` ; `RandomService` ; `SaveService` ; `EnergyBalanceResult` (02 §3.10).
+- **Dépendances bloquantes** : `EnergySystem.maintenance_cost` et `displacement_cost` dépendent de `SimulationConfig` (non implémenté) ; `compute_balance` ne dépend d'aucun composant absent (scalaires seuls, D10) ; `total_energy_gain` dépend de `ResourceAllocator` et `MetabolicReaction` ; `run_cycle` dépend de `build_requests`, `commit_reactions` (tolérance `stock_final ≥ 0` non arbitrée), `RandomService` (01 §12.5), `SaveService`, `Organism` et `SimulationConfig`.
+- **Points ouverts** : section 5, point 1 (tolérance matière `commit_reactions`) et point 20 bis (énergie).
+
+---
+
 ## 4. Tests
 
 - **Tests existants et exécutés** (Godot 4.8.stable, `tests/run_tests.ps1`, code de sortie 0 ; second runner également à 0) : `TestOpResult` (21), `TestSubstances` (19), `TestSubstanceRegistry` (37), `TestMetabolicReaction` (10), `TestReactionValidator` (111), `TestEnvironmentGrid` (150), soit 348 assertions, toutes sur les classes de production.
@@ -156,7 +187,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 1. **Tolérances numériques** : deux sujets distincts.
    - **Décidé — τ-01 (2026-12-30, ADR-0002)** : seuil de neutralisation `τ = 0` en M1 ; toute quantité strictement positive, finie et valide est exploitable ; stock négatif = violation d'invariant, jamais corrigé ; neutralisation des petites quantités désactivée en M1. Cette décision résout `read_stock` pour les stocks et la convention `stock = τ`.
-   - **Encore ouvert** (bloquant pour `commit_reactions` et ses tests) : tolérance d'arrondi de `stock_final ≥ 0` ; tolérances des bilans matière et énergie ; valeur de `ε_dir`. (`C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné, 01 §9.3, décision M-B.2.) **Aucune valeur n'est inventée.** À finaliser avant l'implémentation du composant concerné (01 §9.3, 03 §10.1). Synthèse : `design/06-politique-numerique.md`.
+   - **Encore ouvert** (bloquant pour `commit_reactions` et ses tests) : tolérance d'arrondi de `stock_final ≥ 0` ; tolérance des bilans matière ; valeur de `ε_dir`. (Tolérance énergétique : **tranchée par D1**, comparaisons exactes, sans epsilon.) (`C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné, 01 §9.3, décision M-B.2.) **Aucune valeur n'est inventée.** À finaliser avant l'implémentation du composant concerné (01 §9.3, 03 §10.1). Synthèse : `design/06-politique-numerique.md`.
 2. **Asphyxie** (sujet 7) : périmètre M1 et seuil de mortalité associé non arbitrés.
 3. **Catégorie d'erreur d'une référence de réaction inconnue** : `INVALID_CONFIG` retenu (catégorie existante). Aucune catégorie `UNKNOWN_REACTION` n'a été ajoutée ; à confirmer (03 §10.11).
 4. **Dérivation des identifiants RNG** : fonction de dérivation non fixée, à documenter à l'implémentation (01 §12, 03 §2.I).
@@ -184,6 +215,11 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
   - **Synchronisation documentaire (2026-12-30)** : trois états distincts. (a) **Modifications documentaires effectuées** sur 01, 02, 03 et 04 (arbitrages A1 à A5, points 19 et 20), commitées dans `622f1e3` et, pour les corrections finales de 04, `e75041c`. (b) **Relecture intégrale effectuée** des trois documents 01 à 03 ; corrections de cohérence appliquées (identifiant RNG en tuplet, types imbriqués retirés du pseudo-code, valeurs de tolérance proposées retirées, `dt = 1.0 / 30.0` expression conforme, statuts) ; 04 a été relue et stabilisée. (c) **Validation humaine non accordée**. (d) **Migration du code et des tests non commencée**. `design/05` n'a pas été modifiée (point 20).
   - L'Implémentation 04 reste non commencée.
 19. **Arbitrages de la mission de synchronisation M1 (contrat numérique)** : A1, périmètre de l'encodage exact : tout `float` autoritaire de l'état et de la configuration ; A2, format hexadécimal canonique : 16 caractères minuscules, chiffre le plus significatif en premier, signe de zéro préservé, NaN et ±∞ refusés, décodage exact des bits ; A3, `grid_origin == world_min` strict ; A4, conversion RNG `u = n × 2^-53` pour `0 ≤ n < 2^53` ; A5, pas de `sin`, `cos`, `exp` pour les directions déterministes M1, racine carrée autorisée, méthode de type Marsaglia privilégiée. Ces arbitrages sont ceux de la mission de synchronisation ; ils ne sont pas des décisions antérieures. Documentés dans 01 §9.0 et §12.5, 02 §8.3, 03 §10 ; non implémentés.
+20 bis. **Points énergétiques ouverts après M-C.DOC** (non tranchés, aucune valeur inventée) :
+   - (a) valeurs de production de `maintenance_cost_per_second`, `movement_cost`, `reserves_max`, `reserves_initiales`, `energie_attribuee_par_UR`, `fraction_recuperee`, `movement_speed` : aucune fixée (D2) ; `reserves_initiales` reste « À définir » dans 01 §15.1 ;
+   - (b) correction D7 dans `ReactionValidator` (code et tests) : `energie_attribuee_par_UR < 0`, `fraction_recuperee` hors `[0, 1]` et `limite_debit < 0` renvoient désormais `INVALID_CONFIG` ; les valeurs non finies restent `INVALID_VALUE` (02 §6.1). Suite : 611 assertions réussies ;
+   - (c) nomenclature `reserves_initiales` (01, protégé) vs `reserves_debut` (03) : pré-existant, non modifié ;
+   - (d) 01 §3.1 et §15.1 (protégé) : `reserves_max` ne figure plus comme champ de l'organisme, conformément à D5 (correction M-C.DOC.2).
 20. **Points ouverts après synchronisation** : (a) dérivation RNG : sélection des bits, ordre des tirages, rejet, normalisation (01 §12.5, 03 §10.12) ; (b) FMA et reproductibilité entre plateformes, à vérifier (01 §9.0, 03 §10.13) ; (c) frontières `Vec3d` → `Vector3`, à vérifier (03 §10.14) ; (d) entiers supérieurs à 2^53, dont `seed` (02 §8.3, 03 §10.17) ; (e) le nom `CellLookupSystem` n'existe dans aucun document ; le composant est `EnvironmentGrid` (03 §10.15) ; (f) nom de travail `Vec3d` (03 §10.16) ; (g) validation humaine des documents 01, 02, 03 et 04 : non accordée ; (h) `design/04` : synchronisée float64 (`622f1e3`, `e75041c`) ; les passages float32 y sont qualifiés d'historiques (04 §5.1, §7). La dette de `tests/fixtures/default_grid.gd` reste ouverte (04 §5.2) ; (i) code et 150 assertions de `TestEnvironmentGrid` : implémentation float32 actuelle, migration float64 à réaliser ; (j) identifiant RNG : tuplet `(seed, organism.id, cycle, event_type, context_index)` dans 01, 02 et 03, la notation « + » étant abandonnée ; (k) statut « VALIDÉ » de 01 (V2.5.2) : à reconfirmer après la synchronisation.
 
 ---
@@ -192,7 +228,7 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 - **Implémentation 04** : non entamée. Le seuil τ est décidé (τ = 0, τ-01, ADR-0002) ; restent bloquants les points ouverts du point 1 de la section 5 (tolérance d'arrondi de `stock_final ≥ 0`, `ε_dir`, bilans ; `C_total ≤ Q` résolu par recalage, M-B.2). Aucune valeur inventée.
 - **Validation documentaire** : aucun point bloquant. Les décisions nécessaires sont tranchées (A, B, C, D).
-- **Implémentation** : `EnvironmentGrid.read_stock` n'est plus bloqué par le seuil τ (τ = 0, ADR-0002) ; il reste à implémenter, avec ses tests. `EnvironmentGrid.commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (point 1 de la section 5) et par l'allocation, avec ses tests.
+- **Implémentation** : `EnvironmentGrid.read_stock` est implémenté (M-A) ; il n'est plus bloqué par le seuil τ (τ = 0, ADR-0002). `EnvironmentGrid.commit_reactions` reste bloqué par les tolérances numériques encore ouvertes (point 1 de la section 5) et par l'allocation, avec ses tests.
 - **Code de test** : `tests/fixtures/default_grid.gd` ne compile pas. Non chargé par les runners, non modifié dans cette mission ; à corriger ou supprimer avant son utilisation.
 
 ---
@@ -214,7 +250,7 @@ Les décisions A à D ci-dessus sont **validées par l'utilisateur** : elles ne 
 
 0. Validation humaine des documents 01, 02, 03 et 04 après synchronisation float64 (points 18 à 20). La synchronisation de `design/04` est effectuée (commits `622f1e3`, `e75041c`).
 1. Validation humaine finale des documents 02, 03, 04, 05 et de ce suivi, et validation de l'Implémentation 03 (points 12 et 13 de la section 5).
-2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `commit_reactions` et l'Implémentation 04. `read_stock` est déjà débloqué par τ = 0 (ADR-0002) et reste à implémenter. Puis décision sur l'asphyxie (point 2).
+2. Décision sur les tolérances numériques (section 5, point 1), qui débloque `commit_reactions` et l'Implémentation 04. `read_stock` est implémenté (M-A) et débloqué par τ = 0 (ADR-0002). Puis décision sur l'asphyxie (point 2).
 3. Validation des points 12 à 14 et 16 (nom `AquaticEnvironment`, collections imbriquées, règle d'origine, paramètres nuls typés). Le point 15 (précision de la couverture) est tranché pour le contrat cible par D4 ; reste à réaliser la migration de `test_environment_grid.gd`, qui caractérise encore le code float32. Le document 02 a déjà été harmonisé (correction C) ; cette harmonisation reste à valider.
 4. Implémentation incrémentale, milestone par milestone, à partir du socle validé ; tests écrits avant le code (TDD, 04 §4).
 5. Mesures de performance (sujet 11) une fois le socle fonctionnel.
@@ -229,4 +265,4 @@ Les décisions A à D ci-dessus sont **validées par l'utilisateur** : elles ne 
 - `design/04-strategie-tests-tdd.md`
 - `design/05-sources-substances-environnement.md` (V2.6.0, validé)
 - `M1_Corrective_Report.md` (historique des corrections)
-- `docs/adr/0001-architecture-m0.md` (architecture M0)
+- `docs/ADR/0001-architecture-m0.md` (architecture M0)

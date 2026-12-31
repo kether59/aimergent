@@ -2,7 +2,7 @@
 
 ## Convention documentaire pour les décisions d'architecture du projet AIMERGENT.
 
-Chaque décision d'architecture est enregistrée sous la forme d'un fichier Markdown dans le dossier `docs/adr/`, suivant un numéro d'identifiant séquentiel.
+Chaque décision d'architecture est enregistrée sous la forme d'un fichier Markdown dans le dossier `docs/ADR/`, suivant un numéro d'identifiant séquentiel.
 
 ### Structure de chaque ADR
 
@@ -31,17 +31,17 @@ Chaque fichier doit contenir les sections suivantes, dans l'ordre :
 
 ### Localisation
 
-- `docs/adr/` — Contient tous les ADR du projet.
-- `docs/adr/README.md` — Ce fichier, expliquant la convention.
-- `docs/adr/decisions/` — Dossier optionnel contenant les ADR individuels (chaque ADR est un fichier à part).
-- `docs/adr/0001-architecture-m0.md`, `0002-...`, etc. — Numérotation séquentielle.
+- `docs/ADR/` — Contient tous les ADR du projet.
+- `docs/ADR/README.md` — Ce fichier, expliquant la convention.
+- `docs/ADR/decisions/` — Dossier optionnel contenant les ADR individuels (chaque ADR est un fichier à part).
+- `docs/ADR/0001-architecture-m0.md`, `0002-...`, etc. — Numérotation séquentielle.
 
 ### Archivage des anciens ADR
 
-- Les ADR déjà créés sont conservés en l'état dans `docs/adr/` et restent accessibles. Ils ne sont pas supprimés.
-- L'ADR-0001 (`docs/adr/0001-architecture-m0.md`) est le seul ADR archivé à ce jour ; son statut est `ACCEPTED`.
-- Tous les futurs ADR seront créés directement dans `docs/adr/`, avec numérotation continue à partir du dernier identifiant utilisé.
-- Les chemins de référence actuels : `docs/adr/0001-architecture-m0.md` pour l'ADR-0001.
+- Les ADR déjà créés sont conservés en l'état dans `docs/ADR/` et restent accessibles. Ils ne sont pas supprimés.
+- L'ADR-0001 (`docs/ADR/0001-architecture-m0.md`) est le seul ADR archivé à ce jour ; son statut est `ACCEPTED`.
+- Tous les futurs ADR seront créés directement dans `docs/ADR/`, avec numérotation continue à partir du dernier identifiant utilisé.
+- Les chemins de référence actuels : `docs/ADR/0001-architecture-m0.md` pour l'ADR-0001.
 
 ### Importation dans Git
 

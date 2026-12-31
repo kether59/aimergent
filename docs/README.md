@@ -35,6 +35,7 @@ Les documents de la section 6 à 12 sont ceux de M1. Le document `M1_Corrective_
 | Interfaces, contrats `OpResult`, signatures | `milestones/M1/design/03-interfaces-composants.md` |
 | Tests, matrice de couverture, migration | `milestones/M1/design/04-strategie-tests-tdd.md` |
 | Seuil de neutralisation τ = 0 (décision τ-01) | `ADR/0002-seuil-neutralisation-tau-zero-m1.md` |
+| Contrats énergétiques M1 (D1 à D10 : bilan pur, `reserves_max` unique, catégories d'erreur) | `ADR/0003-contrats-energetiques-m1.md` |
 | Tolérances, seuils, contrat numérique float64, 15 chiffres | `milestones/M1/design/06-politique-numerique.md` (synthèse) ; sources : 01 §9.0 à §9.3, 02 §5.6, §6.1, §8.3 |
 | Décisions utilisateur, arbitrages ouverts, état d'avancement | `milestones/M1/M1_In_Progress.md` |
 | Termes et conventions de vocabulaire | `glossaire.md` |
