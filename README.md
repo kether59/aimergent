@@ -15,7 +15,7 @@ Le projet est en **milestone M1** (en cours). État réel du dépôt :
 | Implémentation 01 : `OpResult`, `Substance`, `SubstanceRegistry` | Réalisée |
 | Implémentation 02 : `MetabolicReaction`, `ReactionValidator` | Réalisée |
 | Implémentation 03 : `Cell`, `AquaticEnvironment`, `EnvironmentGrid` | Réalisée, **non validée** formellement |
-| Implémentation 04 | **Bloquée** : le seuil de tolérance τ n'est pas décidé |
+| Implémentation 04 | **Débloquée** pour read_stock (τ = 0) ; commit_reactions encore bloqué par les tolérances d’arrondi et l’absence d’allocateur. |
 | Scène principale et démarrage complet du projet | **Non réalisés** : aucune scène n'existe encore |
 
 Les tests unitaires couvrent les classes de production. Ils passent : 348 assertions, 0 échec.
