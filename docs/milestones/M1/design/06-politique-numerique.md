@@ -53,7 +53,7 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 | Tolérance d'arrondi de `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
 | Tolérances par domaine (UQS, UE, distances) | Exigées par 01 §9.3 ; aucune valeur. Chaque domaine doit définir les siennes | Les fonctions du domaine concerné |
 | **ε_dir**, tolérance de normalité des directions | Valeur non fixée ; traitée séparément, dans le domaine des directions (01 §10.2) | Directions Cas A hors tolérance (04 §5.3.C). **Ne bloque pas `read_stock`** |
-| Comparaison des quantités proches de zéro (`D_s ≈ 0`) | Voir ambiguïté A en §5 | Allocation (`ResourceAllocator`, absent) |
+| Comparaison des quantités proches de zéro (`D_s ≈ 0`) | Résolu : `D_s == 0` est une égalité exacte ; toute demande positive est exploitable (01 §9.3, M-B.2) | `ResourceAllocator` (présent, M-B) |
 | Ordre des tirages RNG, dérivation des identifiants, rejet | Non arbitrés (01 §12.5 ; 03 §10.12) | Déterminisme au-delà du tuplet (04 §5.3.E) |
 | FMA et reproductibilité multiplateforme | À vérifier, non garanties (01 §9.0 ; 03 §10.13) | Toute propriété multiplateforme |
 | Entiers supérieurs à 2^53, dont `seed` | Non arbitré (02 §8.3 ; 03 §10.17) | Restauration de `seed` |
@@ -63,8 +63,8 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 ## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
 
-- **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il reste à implémenter. **ε_dir n'en fait pas partie.**
-- **`commit_reactions`** reste bloqué par la règle de `stock_final ≥ 0` (non fixée ; `C_total ≤ Q` est désormais garanti par le recalage), par `read_stock` (à implémenter), et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
+- **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il est implémenté (M-A). **ε_dir n'en fait pas partie.**
+- **`commit_reactions`** reste bloqué par la règle de `stock_final ≥ 0` (non fixée ; `C_total ≤ Q` est désormais garanti par le recalage), et par `MetabolismEngine.build_requests` et `total_energy_gain`, non implémentés (03 §2.D). `ResourceAllocator` est présent (M-B).
 - L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que le point 1 de la section 5 du suivi n'est pas tranché.
 
 ---

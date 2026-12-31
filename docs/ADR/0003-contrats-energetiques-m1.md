@@ -21,7 +21,7 @@ Décisions validées par le propriétaire du projet, reportées dans les concept
 - **D6 — `NUMERIC_OVERFLOW`.** Tout produit, somme ou bilan intermédiaire non fini résultant d'un calcul produit `NUMERIC_OVERFLOW`. Aucune saturation silencieuse, aucune valeur de substitution.
 - **D7 — `INVALID_CONFIG` pour les paramètres de réaction invalides en configuration.** Paramètre énergétique négatif, `fraction_recuperee` hors de `[0, 1]`, `limite_debit` négative lorsqu'elle est un paramètre de configuration invalide.
 - **D8 — Cellule de début de cycle et agrégation.** Un organisme ne produit de demandes que pour sa cellule de début de cycle. `total_energy_gain` agrège ses allocations sans double comptage.
-- **D9 — Catégories des calculs métaboliques.** `AllocationResult` est un résultat interne de confiance. Argument mal formé : `INVALID_REQUEST`. Valeur numérique invalide : `INVALID_VALUE`. Réaction introuvable ou paramètre absent/invalide : `INVALID_CONFIG`. Intermédiaire arithmétique non fini : `NUMERIC_OVERFLOW`. Incohérence interne : `INVARIANT_VIOLATION`.
+- **D9 — Catégories des calculs métaboliques.** `AllocationResult` est un résultat interne de confiance. Argument de fonction mal formé ou incohérent avec un autre argument fourni : `INVALID_REQUEST`. Valeur numérique invalide fournie à la frontière fonctionnelle : `INVALID_VALUE`. Réaction introuvable ou paramètre de réaction absent/invalide : `INVALID_CONFIG`. Intermédiaire arithmétique non fini résultant d'un débordement : `NUMERIC_OVERFLOW`. Incohérence interne d'un `AllocationResult`, dont `xi_effective` négatif ou non fini : `INVARIANT_VIOLATION`. Précisions arbitrées : `allocation.reaction_id` différent de l'identifiant de `reaction` dans `energy_dissipated` : `INVALID_REQUEST`.
 - **D10 — Calcul pur.** `EnergySystem` ne reçoit pas d'`Organism` et ne modifie aucun état. Le contrat est `compute_balance(reserves_debut, gain, depense, reserves_max) -> OpResult`, dont la valeur est un résultat structuré contenant les réserves finales et l'état vivant final. Le composant appelant applique ce résultat.
 
 Règle existante conservée (non modifiée) : **D3 — mortalité** : `reserves_finales ≤ 0` implique `alive = false` (01 §8.2, T-03). Aucun mécanisme direct d'asphyxie en M1.
@@ -38,7 +38,6 @@ Règle existante conservée (non modifiée) : **D3 — mortalité** : `reserves_
 - Tolérance du stock final `stock_final ≥ 0` dans `commit_reactions` (matière, non concernée par D1).
 - Valeurs de production des paramètres énergétiques (D2 : aucune fixée).
 - Asphyxie et causes environnementales directes de mortalité (hors périmètre M1).
-- Frontière de catégorie entre une valeur `xi_effective` invalide et une incohérence interne de `AllocationResult` (03 §2.D, point à confirmer).
 
 ## Alternatives écartées
 

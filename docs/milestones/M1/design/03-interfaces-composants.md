@@ -118,7 +118,7 @@ Propriétés garanties :
 2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
-5. **Non implémentées** : `read_stock` n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par la règle de `stock_final ≥ 0` (non fixée, §10, point 1 ; `C_total ≤ Q` est garanti par le recalage de §2.E, décision M-B.2) et par l'allocation.
+5. **Statut** : `read_stock` est implémenté (M-A, `origin/main`) et n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par la règle de `stock_final ≥ 0` (non fixée, §10, point 1 ; `C_total ≤ Q` est garanti par le recalage de §2.E, décision M-B.2) et par l'allocation.
 6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
 8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
@@ -150,13 +150,18 @@ Propriétés garanties :
 
 | Situation | Catégorie |
 |---|---|
-| Argument de fonction mal formé (ex. `result` nul, `organism_id` non entier ou < 1) | `INVALID_REQUEST` |
-| Valeur numérique fournie invalide, notamment `xi_effective` négatif ou non fini | `INVALID_VALUE` |
+| Argument de fonction mal formé ou incohérent avec un autre argument fourni (ex. `result` nul, `organism_id` non entier ou < 1 ; `reaction.reaction_id` différent de `allocation.reaction_id` dans `energy_dissipated`) | `INVALID_REQUEST` |
+| Valeur numérique invalide fournie à la frontière fonctionnelle, hors résultat d'allocation (ex. scalaire non fini fourni directement) | `INVALID_VALUE` |
 | Réaction référencée introuvable dans `reactions_by_id`, ou paramètre énergétique absent/invalide | `INVALID_CONFIG` |
-| Produit, somme ou autre intermédiaire arithmétique non fini à cause du calcul | `NUMERIC_OVERFLOW` (D6) |
-| Incohérence interne de `AllocationResult` (organisme inexistant, invariant attendu violé) | `INVARIANT_VIOLATION` |
+| Produit, somme ou autre intermédiaire arithmétique non fini résultant d'un débordement pendant le calcul | `NUMERIC_OVERFLOW` (D6) |
+| Incohérence interne d'un `AllocationResult` : `xi_effective` négatif ou non fini, organisme inexistant, invariant attendu violé | `INVARIANT_VIOLATION` |
 
-Points à confirmer (non tranchés par D9, signalés sans être résolus) : (a) la frontière entre une valeur `xi_effective` invalide (`INVALID_VALUE`, tel que D9 le prescrit) et une incohérence interne d'un résultat supposé de confiance (`INVARIANT_VIOLATION`) n'est pas précisée pour une valeur négative provenant de `AllocationResult` ; (b) `energy_dissipated(allocation, reaction)` ne précise pas le traitement d'une incohérence `allocation.reaction_id ≠ reaction.reaction_id` (argument mal formé ou incohérence interne).
+**Précisions arbitrées (validées par le propriétaire).**
+- `xi_effective < 0` dans un `AllocationResult` → `INVARIANT_VIOLATION`, jamais `INVALID_VALUE`.
+- `xi_effective` non fini dans un `AllocationResult` → `INVARIANT_VIOLATION`. `AllocationResult` est un résultat interne de confiance : une valeur négative ou non finie révèle une violation de ses invariants, et non une valeur externe invalide.
+- `allocation.reaction_id` différent de l'identifiant de `reaction` dans `energy_dissipated(allocation, reaction)` → `INVALID_REQUEST`. L'allocation peut être interne et cohérente ; l'appelant fournit une combinaison d'arguments invalide. Cette classification ne crée aucune nouvelle catégorie.
+
+Ces trois cas ne sont plus ouverts. Une allocation interne incohérente n'est jamais requalifiée en erreur de requête ni en valeur invalide.
 
 Les fonctions vérifient, avant tout calcul, les invariants dont elles dépendent (D9). Aucune donnée n'est saturée ni convertie en valeur de remplacement.
 
@@ -415,7 +420,7 @@ func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegist
 # EnvironmentGrid (fonctions statiques)
 static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
 static func cell_for_position(p: Vec3d, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
-static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; NON IMPLÉMENTÉ ; τ = 0 (décision τ-01)
+static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; implémentée (M-A) ; τ = 0 (décision τ-01)
 static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
 static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
@@ -549,7 +554,7 @@ Stock réel `s` dans une cellule, en M1 (`τ = 0`).
 
 - Cas `s > 0` : `read_stock(s) = {stock_real: s, exploitable: s, neutralized: 0}`.
 - Cas `s = 0` : `read_stock(s) = {stock_real: 0, exploitable: 0, neutralized: 0}`. Aucune ressource disponible.
-- Cas `s < 0` : violation d'invariant ; `read_stock` retourne `ERROR` avec `INVARIANT_VIOLATION` (catégorie de §1.1), et le stock n'est pas corrigé.
+- Cas `s < 0` (argument négatif) : `read_stock` retourne `ERROR` avec `INVALID_VALUE` (décision M-A.1, catégorie d'argument). Un stock enregistré négatif relève de `verify_invariants` ou de `compute_xi_max` (`INVARIANT_VIOLATION`) ; il n'est jamais corrigé.
 
 Cas `s > 0`, pendant N cycles sans renouvellement et sans consommation :
 - chaque cycle : `exploitable = s`, `neutralized = 0` ; aucune perte ;
