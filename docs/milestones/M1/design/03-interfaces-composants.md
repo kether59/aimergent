@@ -118,7 +118,7 @@ Propriétés garanties :
 2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
-5. **Non implémentées** : `read_stock` n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par les tolérances d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0` (non fixées, §10, point 1) et par l'allocation.
+5. **Non implémentées** : `read_stock` n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par la règle de `stock_final ≥ 0` (non fixée, §10, point 1 ; `C_total ≤ Q` est garanti par le recalage de §2.E, décision M-B.2) et par l'allocation.
 6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
 8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
@@ -134,7 +134,7 @@ Propriétés garanties :
 | **Dépendances autorisées** | `EnvironmentGrid.read_stock`, `MetabolicReaction`, `Organism`, `Cell` (lecture), `ReactionRequest`, `AllocationResult`. |
 | **Dépendances interdites** | Résoudre la concurrence ou allouer (rôle de `ResourceAllocator`) ; écrire les stocks ; lire `initial_stocks`. |
 | **Opérations** | `compute_xi_max`, `build_request`, `build_requests`, `compute_productions`, `total_energy_gain`, `energy_dissipated` (§6). |
-| **Erreurs possibles** | `INVALID_CONFIG` (réaction sans produit) ; `NUMERIC_OVERFLOW` ; `INVALID_CELL` ; `INVALID_VALUE` (xi_max négatif ou non fini). Aucun clamp. |
+| **Erreurs possibles** | `INVALID_CONFIG` (réaction sans produit) ; `NUMERIC_OVERFLOW` ; `INVALID_CELL` (cellule nulle ; `cell_id` hors plage lors du lookup) ; `INVALID_VALUE` (xi_max négatif ou non fini ; coefficient non fini) ; `INVALID_CONFIG` (coefficient ≤ 0 ; identifiant de substance < 1 dans la réaction). Aucun clamp. |
 | **Invariants garantis** | `xi_max = 0` si `limite_debit = 0` ou si un réactif a une quantité exploitable nulle ; `required_quantity = xi_max × coefficient`. |
 
 **Calcul de ξ_max** (05 §6.2) : pour chaque réactif `s`, `Q(s) = read_stock(cell.substances[s]).exploitable` (0 si la clé est absente). Si `limite_debit ≤ 0`, `xi_max = 0`. Sinon `xi_max = min(limite_debit, min_s Q(s) / a(s))`.
@@ -152,17 +152,17 @@ Propriétés garanties :
 | **Dépendances interdites** | Écrire dans les stocks ; calculer productions ou énergie ; utiliser un identifiant comme priorité ; calculer ξ_max. |
 | **Opérations** | `resolve_concurrent` (§6). |
 | **Effets de bord** | Aucun. La fonction est pure. |
-| **Erreurs possibles** | `INVALID_REQUEST` (aucun réactif, réactif dupliqué, coefficient ≤ 0, `cell_id` hors plage, `xi_max` négatif ou non fini) ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (`C_total > Q` au-delà de la tolérance à fixer, §10, point 1). En cas d'erreur, rien n'est écrit. |
+| **Erreurs possibles** | `INVALID_REQUEST` (demande nulle, aucun réactif, réactif dupliqué ou demande dupliquée, coefficient NaN, infini ou ≤ 0, `xi_max` négatif ou non fini) ; `INVALID_CELL` (cellule nulle) ; `INVALID_REQUEST` (`cell_id` hors plage dans une demande déjà construite) ; `INVALID_REQUEST` (identifiant de substance < 1 dans une demande) ; `INVARIANT_VIOLATION` (stock enregistré négatif, NaN ou infini ; `C_total > Q` non résorbé dans la borne de recalage) ; `NUMERIC_OVERFLOW` (somme, produit, facteur non fini). `INVALID_TYPE` pour un identifiant non entier est inatteignable avec le champ typé `int` de `ReactantDemand`. En cas d'erreur, rien n'est écrit. |
 | **Invariants garantis** | Une seule valeur `xi_effective` par réaction, identique pour tous ses réactifs ; `0 ≤ xi_effective ≤ xi_max` ; `Σ C(r,s) ≤ Q(s)` pour chaque `(cell_id, s)`. |
 
-**Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, et `required_quantity(r,s) = xi_max(r) × a(r,s)`.
+**Algorithme.** Soit une demande `r` (organisme `i`, réaction `r`, cellule `c`) avec `xi_max(r)` et des réactifs `s` de coefficient `a(r,s)`, et la demande `d(r,s) = xi_max(r) × a(r,s)`, recalculée par l'allocateur. Le champ `required_quantity` est informatif et n'est jamais lu (décision M-B.1, option c).
 
-1. **Agrégation** par couple `(c, s)` : `D(c,s) = Σ required_quantity(r,s)` sur les demandes de `c` qui consomment `s`. `Q(c,s) = read_stock(stock_courant(c,s)).exploitable` ; `N(c,s) = read_stock(...).neutralized`.
+1. **Agrégation** par couple `(c, s)` : `D(c,s) = Σ d(r,s)` sur les demandes de `c` qui consomment `s`. `Q(c,s) = read_stock(stock_courant(c,s)).exploitable` ; `N(c,s) = read_stock(...).neutralized`.
 2. **Facteur commun** (01 §9.3, étape 4 ; 05 §6.3) : `f(c,s) = 0` si `D(c,s) = 0` ; `f(c,s) = 1` si `0 < D(c,s) ≤ Q(c,s)` ; `f(c,s) = Q(c,s) / D(c,s)` si `D(c,s) > Q(c,s)`. Si `D(c,s) = 0`, aucune demande positive ne porte sur `s` : `ξ_alloué = 0` et aucune division n'est effectuée (§10, point 2).
 3. **Avancement alloué** : `ξ_alloué(r,s) = xi_max(r) × f(c,s)`.
 4. **Avancement effectif unique** (05 §6.4) : `xi_effective(r) = min_s ξ_alloué(r,s)`.
 5. **Consommation** : `C(r,s) = xi_effective(r) × a(r,s)` ; `C_total(c,s) = Σ C(r,s)`.
-6. **Contrôle** : valeurs finies ; `C_total(c,s) ≤ Q(c,s) ≤ stock_real(c,s)`. Un dépassement hors tolérance est une erreur, jamais une correction (01 §9.3).
+6. **Contrôle et recalage** (décisions M-B.1 et M-B.2, cf. 01 §9.3) : valeurs finies. Si `C_total(c,s) > Q(c,s)` après le calcul complet, le facteur `f(c,s)` est réduit par `reduce_factor` (pour un flottant normal : multiplication par `1 - 2^-52` ; pour un subnormal : soustraction de `2^-1074` ; progression stricte démontrée pour tout `f > 0`), sans jamais être augmenté, puis tout le calcul est refait. Seuls les couples en dépassement sont réduits. La borne de passes est `pass_bound = max(2·N + 4)`, `N` étant le nombre de réactifs touchant le couple `(c,s)`. Au-delà de la borne, ou sans progression, l'erreur est `INVARIANT_VIOLATION`. La sortie n'est acceptée que si `C_total(c,s) ≤ Q(c,s)` est vérifié exactement en float64, sans tolérance ni clamp. `Q(c,s) ≤ stock_real(c,s)` (τ = 0).
 7. **Traçabilité** : `neutralized_by_cell[c][s] = N(c,s)` pour les substances demandées. Cette valeur est retournée dans `AllocationResult` ; elle n'est pas stockée dans l'état.
 
 **Indépendance à l'ordre d'entrée (démonstration).**
@@ -539,7 +539,7 @@ Une demande `R3` a un coefficient `a = 0` pour `B` (valeur hors contrat, 05 §6.
 
 - JSON avec `substances` = `[{"id": 201, ...}]` et une valeur `config.initial_stocks["0"]["999"]` → `ERROR` `UNKNOWN_SUBSTANCE`, `error_context = "999"`.
 - Clé de cellule `"25"` avec N = 20 → `ERROR` `INVALID_CELL`.
-- Stock `-0.5` dans `cells[3].substances` → `ERROR` `INVALID_VALUE`.
+- Stock `-0.5` dans `cells[3].substances` → `ERROR` `INVARIANT_VIOLATION` (décision utilisateur : stock interne corrompu, catégorie d'invariant).
 - Champ `renewal_rates` absent → `ERROR` `MISSING_FIELD` ; **aucun** dictionnaire vide n'est injecté.
 - `save_format_version = 2` → `ERROR` `FORMAT_UNKNOWN`.
 
@@ -549,7 +549,7 @@ Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState`
 
 Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
-1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. Restent à décider : la tolérance d'arrondi acceptable dans `C_total ≤ Q` et `stock_final ≥ 0`. Sans tolérance, un dépassement d'arrondi est signalé comme erreur. Les autres domaines de tolérance (01 §9.3) restent à définir.
+1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. `C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné (§2.E, 01 §9.3, décision M-B.2). Reste à décider : la tolérance d'arrondi acceptable pour `stock_final ≥ 0` (commit). Les autres domaines de tolérance (01 §9.3) restent à définir.
 2. **Convention `D = 0` — résolue.** Alignée sur 01 §9.3 (`f = 0`) ; 05 §6.3 est harmonisé. Sans effet sur les résultats (`ξ_alloué = 0`).
 3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
 4. **Convention `cell_id` — résolue (décision humaine D).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5), appliquée à l'indice `(x, y, z)` de 01 §9.1 et à 05 §3.

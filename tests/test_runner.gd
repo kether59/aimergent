@@ -52,6 +52,9 @@ func run_tests() -> void:
 		["TestEnvironmentGrid", "res://tests/unit/environment/test_environment_grid.gd"],
 		["TestStockReading", "res://tests/unit/environment/test_stock_reading.gd"],
 		["TestMetabolismEngine", "res://tests/unit/metabolism/test_metabolism_engine.gd"],
+		["TestBuildRequest", "res://tests/unit/metabolism/test_build_request.gd"],
+		["TestResourceAllocator", "res://tests/unit/metabolism/test_resource_allocator.gd"],
+		["TestRecalage", "res://tests/unit/metabolism/test_resource_recalage.gd"],
 	]
 
 	print("Running AIMERGENT M1 tests...")

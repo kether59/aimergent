@@ -47,7 +47,8 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 | Point ouvert | Portée | Bloque |
 |--------------|--------|--------|
-| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
+| Dépassement d'arrondi de `C_total ≤ Q` | **Résolu sans tolérance** (recalage déterministe borné, 01 §9.3, décision M-B.2) | `ResourceAllocator` |
+| Tolérance d'arrondi de `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
 | Tolérances par domaine (UQS, UE, distances) | Exigées par 01 §9.3 ; aucune valeur. Chaque domaine doit définir les siennes | Les fonctions du domaine concerné |
 | **ε_dir**, tolérance de normalité des directions | Valeur non fixée ; traitée séparément, dans le domaine des directions (01 §10.2) | Directions Cas A hors tolérance (04 §5.3.C). **Ne bloque pas `read_stock`** |
 | Comparaison des quantités proches de zéro (`D_s ≈ 0`) | Voir ambiguïté A en §5 | Allocation (`ResourceAllocator`, absent) |
@@ -61,16 +62,16 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 ## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
 
 - **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il reste à implémenter. **ε_dir n'en fait pas partie.**
-- **`commit_reactions`** reste bloqué par la tolérance d'arrondi de `C_total ≤ Q` et `stock_final ≥ 0` (non fixée), par `read_stock` (à implémenter), et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
+- **`commit_reactions`** reste bloqué par la règle de `stock_final ≥ 0` (non fixée ; `C_total ≤ Q` est désormais garanti par le recalage), par `read_stock` (à implémenter), et par l'absence de `ResourceAllocator` et de `MetabolismEngine` (03 §2.D, §2.E).
 - L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que le point 1 de la section 5 du suivi n'est pas tranché.
 
 ---
 
 ## 5. Ambiguïtés relevées (non résolues ici)
 
-- **A. Zéro de l'allocation** : 01 §9.3 demande `D_s == 0` « à tolérance flottante près à définir à l'implémentation ». 05 §6.3 indique au contraire qu'« aucun seuil arbitraire n'est appliqué à `D(s) == 0` ». Les deux formulations ne sont pas compatibles. À arbitrer.
+- **A. Zéro de l'allocation** : **résolu (M-B.2, correction finale).** 01 §9.3 précise désormais que `D_s == 0` est une égalité exacte, sans tolérance, et que toute demande positive est exploitable, même très petite (décision τ = 0, 05 §6.3).
 - **B. Comparaison exacte des soldes nets** : la comparaison à `0.0` dans `ReactionValidator` est un choix d'implémentation. Elle n'est pas une règle de la politique, qui exige une tolérance propre au domaine UQS. À confirmer lors de la définition de cette tolérance.
-- **C. Dépassement d'arrondi** : 03 §10.1 propose, en l'absence de tolérance, de signaler comme erreur un dépassement de `C_total ≤ Q` ou de `stock_final ≥ 0`. Ce point n'est pas tranché.
+- **C. Dépassement d'arrondi** : pour `C_total ≤ Q`, tranché (recalage déterministe borné, 01 §9.3, aucune tolérance). Pour `stock_final ≥ 0`, toujours non tranché (03 §10.1).
 
 ---
 

@@ -50,12 +50,12 @@ func run_test(t: TestHarness) -> void:
 	var zero_coeff: MetabolicReaction = _make_reaction()
 	zero_coeff.reactants.clear()
 	zero_coeff.reactants.append([SUB_A, 0.0])
-	_expect_error(t, validator.validate(zero_coeff, registry), OpResult.ErrorCategory.INVALID_VALUE, "coefficient nul")
+	_expect_error(t, validator.validate(zero_coeff, registry), OpResult.ErrorCategory.INVALID_CONFIG, "coefficient nul")
 
 	var negative_coeff: MetabolicReaction = _make_reaction()
 	negative_coeff.products.clear()
 	negative_coeff.products.append([SUB_B, -1.0])
-	_expect_error(t, validator.validate(negative_coeff, registry), OpResult.ErrorCategory.INVALID_VALUE, "coefficient négatif")
+	_expect_error(t, validator.validate(negative_coeff, registry), OpResult.ErrorCategory.INVALID_CONFIG, "coefficient négatif")
 
 	var nan_coeff: MetabolicReaction = _make_reaction()
 	nan_coeff.reactants.clear()

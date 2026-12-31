@@ -20,7 +20,7 @@
 # Catégories utilisées (existantes dans OpResult, aucune ajoutée) :
 #   INVALID_VALUE   : valeur non finie, négative ou hors bornes ; registre ou réaction nulle ;
 #   INVALID_TYPE    : entrée mal formée, identifiant non entier, coefficient non numérique ;
-#   INVALID_CONFIG  : absence de réactif/produit, doublon, soldes nets, ΔG incohérent,
+#   INVALID_CONFIG  : absence de réactif/produit, coefficient ≤ 0, doublon, soldes nets, ΔG incohérent,
 #                     conditions non vides, reaction_id dupliqué ;
 #   UNKNOWN_SUBSTANCE : substance_id non déclaré dans le registre.
 
@@ -100,7 +100,7 @@ func _check_entries(reaction_id: int, entries: Array, role: String, registry: Su
 		if not is_finite(value):
 			return _fail(OpResult.ErrorCategory.INVALID_VALUE, reaction_id, "%s %d : coefficient NaN ou infini" % [role, substance_id])
 		if value <= 0.0:
-			return _fail(OpResult.ErrorCategory.INVALID_VALUE, reaction_id, "%s %d : coefficient non strictement positif" % [role, substance_id])
+			return _fail(OpResult.ErrorCategory.INVALID_CONFIG, reaction_id, "%s %d : coefficient non strictement positif" % [role, substance_id])
 		if seen.has(substance_id):
 			return _fail(OpResult.ErrorCategory.INVALID_CONFIG, reaction_id, "substance %d en double dans les %ss" % [substance_id, role])
 		seen[substance_id] = true
