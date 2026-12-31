@@ -135,7 +135,7 @@ func run_test(t: TestHarness) -> void:
 	# --- Énergie attribuée : ≥ 0, finie ---
 	var negative_energy: MetabolicReaction = _make_reaction()
 	negative_energy.energie_attribuee_par_UR = -0.1
-	_expect_error(t, validator.validate(negative_energy, registry), OpResult.ErrorCategory.INVALID_VALUE, "énergie attribuée négative")
+	_expect_error(t, validator.validate(negative_energy, registry), OpResult.ErrorCategory.INVALID_CONFIG, "énergie attribuée négative (D7)")
 
 	var nan_energy: MetabolicReaction = _make_reaction()
 	nan_energy.energie_attribuee_par_UR = NAN
@@ -156,11 +156,11 @@ func run_test(t: TestHarness) -> void:
 
 	var negative_fraction: MetabolicReaction = _make_reaction()
 	negative_fraction.fraction_recuperee = -0.1
-	_expect_error(t, validator.validate(negative_fraction, registry), OpResult.ErrorCategory.INVALID_VALUE, "fraction récupérée < 0")
+	_expect_error(t, validator.validate(negative_fraction, registry), OpResult.ErrorCategory.INVALID_CONFIG, "fraction récupérée < 0 (D7)")
 
 	var big_fraction: MetabolicReaction = _make_reaction()
 	big_fraction.fraction_recuperee = 1.1
-	_expect_error(t, validator.validate(big_fraction, registry), OpResult.ErrorCategory.INVALID_VALUE, "fraction récupérée > 1")
+	_expect_error(t, validator.validate(big_fraction, registry), OpResult.ErrorCategory.INVALID_CONFIG, "fraction récupérée > 1 (D7)")
 
 	var nan_fraction: MetabolicReaction = _make_reaction()
 	nan_fraction.fraction_recuperee = NAN
@@ -169,7 +169,7 @@ func run_test(t: TestHarness) -> void:
 	# --- Limite de débit : ≥ 0, finie ---
 	var negative_limit: MetabolicReaction = _make_reaction()
 	negative_limit.limite_debit = -1.0
-	_expect_error(t, validator.validate(negative_limit, registry), OpResult.ErrorCategory.INVALID_VALUE, "limite de débit négative")
+	_expect_error(t, validator.validate(negative_limit, registry), OpResult.ErrorCategory.INVALID_CONFIG, "limite de débit négative (D7)")
 
 	var nan_limit: MetabolicReaction = _make_reaction()
 	nan_limit.limite_debit = NAN
@@ -319,7 +319,7 @@ func run_test(t: TestHarness) -> void:
 	var bad_energy: MetabolicReaction = _make_reaction(3)
 	bad_energy.energie_attribuee_par_UR = -1.0
 	var one_invalid: Array[MetabolicReaction] = [_make_reaction(4), bad_energy]
-	_expect_error(t, validator.validate_all(one_invalid, registry), OpResult.ErrorCategory.INVALID_VALUE, "une réaction invalide dans la configuration")
+	_expect_error(t, validator.validate_all(one_invalid, registry), OpResult.ErrorCategory.INVALID_CONFIG, "une réaction invalide dans la configuration (D7)")
 
 	var with_null: Array[MetabolicReaction] = [_make_reaction(6), null]
 	_expect_error(t, validator.validate_all(with_null, registry), OpResult.ErrorCategory.INVALID_VALUE, "réaction nulle dans la configuration")
