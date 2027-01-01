@@ -1,8 +1,8 @@
 # AIMERGENT M1 — Moteur métabolique (03 §2.D, 03 §6 ; 05 §6.2 ; 01 T-06 à T-08).
 #
-# Périmètre de cette version : compute_xi_max et build_request (demande individuelle).
-# Hors périmètre : build_requests (dépend d'Organism, non implémenté), allocation concurrentielle
-# (ResourceAllocator), consommation, production, énergie, cycle.
+# Périmètre de cette version : compute_xi_max, build_request (demande individuelle) et compute_productions
+# (production par allocation, 03 §2.D). Hors périmètre : build_requests (dépend d'Organism, non implémenté),
+# allocation concurrentielle (ResourceAllocator), consommation, énergie, cycle.
 #
 # Fonctions pures : aucune modification de la cellule ni de la réaction. Aucun clamp, aucune tolérance :
 # une valeur invalide ou un intermédiaire non fini produit une erreur catégorisée.
@@ -117,3 +117,83 @@ func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, 
 			return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "quantité demandée non finie (réaction %d, substance %d)" % [reaction.reaction_id, sid])
 		request.reactants.append(ReactantDemand.new(sid, coef, required))
 	return OpResult.ok(request)
+
+
+## Production effective par cellule (03 §2.D ; CR-04, CR-13, CR-14 ; D6, D9).
+## Valeur de succès : Dictionary imbriqué non typé, cell_id -> substance_id -> quantité produite (float).
+## Chaque allocation contribue xi_effective × coefficient à chaque produit de sa réaction.
+## Ordre : copie triée par (cell_id, organism_id, reaction_id), puis produits dans l'ordre de reaction.products.
+## L'ordre d'entrée n'influe pas sur le résultat. Aucune mutation de result, des allocations, des réactions
+## ni de reactions_by_id ; en cas d'erreur, aucun résultat partiel n'est retourné.
+## Aucune consommation, aucun stock lu ou écrit.
+##
+## Catégories d'erreur :
+##   INVALID_REQUEST     : result nul ; allocation nulle.
+##   INVALID_CONFIG      : réaction absente ; clé de reactions_by_id ≠ reaction.reaction_id ;
+##                         produit mal formé ; identifiant de substance < 1 ; coefficient ≤ 0.
+##   INVALID_TYPE        : identifiant de substance non entier ; coefficient non numérique.
+##   INVALID_VALUE       : coefficient non fini.
+##   INVARIANT_VIOLATION : xi_effective négatif, NaN ou infini (jamais corrigé).
+##   NUMERIC_OVERFLOW    : produit xi × coefficient non fini ; somme cumulée non finie.
+func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult:
+	if result == null:
+		return OpResult.error(OpResult.ErrorCategory.INVALID_REQUEST, "résultat d'allocation nul")
+	# Vérification des nuls avant tri : le comparateur ne sait pas traiter une entrée nulle.
+	for alloc: ReactionAllocation in result.allocations:
+		if alloc == null:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_REQUEST, "allocation nulle")
+
+	var ordered: Array[ReactionAllocation] = result.allocations.duplicate()
+	ordered.sort_custom(_is_before_allocation)
+
+	var produced: Dictionary = {}
+	for alloc: ReactionAllocation in ordered:
+		var rid: int = alloc.reaction_id
+		if not reactions_by_id.has(rid):
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "réaction absente de la configuration (réaction %d)" % rid)
+		var reaction: MetabolicReaction = reactions_by_id[rid]
+		if reaction == null or reaction.reaction_id != rid:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "clé et reaction_id incohérents (réaction %d)" % rid)
+
+		var xi: float = alloc.xi_effective
+		if not is_finite(xi) or xi < 0.0:
+			return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "xi_effective invalide (réaction %d)" % rid)
+
+		for entry: Variant in reaction.products:
+			if typeof(entry) != TYPE_ARRAY or (entry as Array).size() != 2:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "entrée de produit mal formée (réaction %d)" % rid)
+			var sid_value: Variant = (entry as Array)[0]
+			if typeof(sid_value) != TYPE_INT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "identifiant de substance non entier (réaction %d)" % rid)
+			var sid: int = sid_value
+			if sid < 1:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "identifiant de substance inférieur à 1 (réaction %d)" % rid)
+			var coef_value: Variant = (entry as Array)[1]
+			if typeof(coef_value) != TYPE_FLOAT and typeof(coef_value) != TYPE_INT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "coefficient non numérique (réaction %d)" % rid)
+			var coef: float = float(coef_value)
+			if not is_finite(coef):
+				return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "coefficient non fini (réaction %d)" % rid)
+			if coef <= 0.0:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_CONFIG, "coefficient non strictement positif (réaction %d)" % rid)
+
+			var p: float = xi * coef
+			if not is_finite(p):
+				return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "produit non fini (réaction %d, substance %d)" % [rid, sid])
+			if not produced.has(alloc.cell_id):
+				produced[alloc.cell_id] = {}
+			var cell_map: Dictionary = produced[alloc.cell_id]
+			var total: float = float(cell_map.get(sid, 0.0)) + p
+			if not is_finite(total):
+				return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "somme cumulée non finie (cellule %d, substance %d)" % [alloc.cell_id, sid])
+			cell_map[sid] = total
+	return OpResult.ok(produced)
+
+
+# Ordre canonique : cell_id, puis organism_id, puis reaction_id. Triplets uniques (contrat de ResourceAllocator).
+static func _is_before_allocation(a: ReactionAllocation, b: ReactionAllocation) -> bool:
+	if a.cell_id != b.cell_id:
+		return a.cell_id < b.cell_id
+	if a.organism_id != b.organism_id:
+		return a.organism_id < b.organism_id
+	return a.reaction_id < b.reaction_id
