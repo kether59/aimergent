@@ -1,7 +1,7 @@
 # AIMERGENT — Mission M1 : Stratégie de tests TDD
 
 **Auteur** : OpenCode
-**Date de mise à jour** : 2026-12-30
+**Date de mise à jour** : 2027-01-01 (synchronisation `commit_reactions` ; statut de fond du 2026-12-30 inchangé)
 
 **Statut (2026-12-30)** :
 - synchronisation documentaire numérique float64 : **effectuée** ; stabilisation documentaire de cette conception : **effectuée** à cette date ;
@@ -9,6 +9,7 @@
 - contrat numérique float64 (01 §9.0, 02 §5.6, 03 §2.C), décisions D1 à D5 et règle des 15 chiffres significatifs : **validés par l'utilisateur, non implémentés** (`M1_In_Progress.md`, points 17 et 18) ; décision **τ-01** (2026-12-30, ADR-0002) : `τ = 0` en M1, neutralisation désactivée, non implémentée ;
 - migration float64 du code et des tests : **non implémentée** ; tests float64 décrits ci-dessous : **non écrits, non exécutés** ; les tests marqués « à écrire » ou « bloqué » n'existent pas ;
 - résultats historiques (348 assertions, implémentation float32, commit `e556073`) : **conservés séparément en §9.2** ; ils ne valident pas le contrat float64.
+- contrat `commit_reactions` (CR-01 à CR-17, 2027-01-01) : **synchronisé** dans 03 §2.C et §2.D ; matrice de tests §5.3.G ; tests **non écrits, non exécutés** ; validation humaine non accordée.
 
 ---
 
@@ -119,7 +120,7 @@ Ces suites testent les classes de production avec des données abstraites (ident
 
 ### 5.3 Tests prévus, non implémentés (à écrire)
 
-Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests dépendant d'une décision humaine ou d'un composant absent sont signalés **[bloqué]**.
+Les blocs marqués « implémenté » renvoient à des suites qui existent (§5.1, §9.2) mais dont les cas restent à compléter. Les autres tests n'existent pas. Chaque bloc renvoie à l'exigence source. Les tests dépendant d'une décision humaine ou d'un composant absent sont signalés **[bloqué]**.
 
 #### 5.3.1 Comportements de moteur (hors contrat numérique)
 
@@ -186,6 +187,43 @@ Aucun de ces tests n'existe. Chaque bloc renvoie à l'exigence source. Les tests
    - Fichier source non modifié, aucun `SimulationState` retourné.
 
 Autre test à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-16 ; le clamp aux bornes du monde relève de ce composant, 01 §10.3) **[bloqué : composant non implémenté]**.
+
+#### 5.3.G Commit et agrégation amont (03 §2.C, §2.D, §2.E ; CR-01 à CR-17)
+
+Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Aucun test n'est écrit.** Chaque test est attribué au composant qui porte le calcul : `commit_reactions` ne teste jamais une agrégation qu'elle n'effectue pas (CR-05). Colonne « Absence de mutation » : toutes les cellules restent identiques après erreur.
+
+| # | Cas | Composant testé | Préconditions | Entrée | Attendu | Catégorie | Absence de mutation |
+|---|---|---|---|---|---|---|---|
+| 1 | Allocation unique | `ResourceAllocator` puis `commit_reactions` (chaîne) | Cellule avec S = 5 | C = 2, P = 0 | `OK(1)`, S = 3 | — | — |
+| 2 | Allocations multiples, même cellule et substance | `ResourceAllocator` (agrégation D et consommation) | Deux réactions consomment `s` | Allocations | Une seule valeur `C` transmise ; aucune réagrégation dans `commit` | — | — |
+| 3 | Substances différentes dans une cellule | `commit_reactions` | Deux clés | C sur deux clés | Chaque clé traitée seule | — | — |
+| 4 | Même substance, plusieurs cellules | `commit_reactions` | Deux cellules | C par cellule | Pas de propagation entre cellules | — | — |
+| 5 | Consommation égale au stock | `commit_reactions` | C = Q | — | `OK(1)`, S = 0 | — | — |
+| 6 | Dépassement d'un ULP | `commit_reactions` | C = Q + 1 ULP | — | Rejet | `INVARIANT_VIOLATION` | Oui |
+| 7 | Production seule | `commit_reactions` | C absent, P > 0 | — | `OK(1)`, S + P | — | — |
+| 8 | Consommation et production de la même substance | `commit_reactions` | C ≤ Q, P > 0 | — | `OK(1)` ; valeur `(Q − C) + P` exacte | — | — |
+| 9 | Union des clés | `commit_reactions` | Clé présente seulement dans `produced` ; clé présente seulement dans `consumed` | P > 0 ; C > 0 | `OK(n)` avec `n` = nombre de couples effectivement modifiés ; clé présente seulement dans `consumed` traitée comme P = 0 | — | — |
+| 10 | Consommation ou production nulle présente | `commit_reactions` | Entrée à `0.0`, stock final identique | C = 0, P = 0 | `OK_EMPTY` (aucun couple modifié) ; clé absente non créée | — | — |
+| 11 | Quantité négative dans un dictionnaire | `commit_reactions` | C < 0 ou P < 0 | — | Rejet | `INVARIANT_VIOLATION` | Oui |
+| 12 | Quantité non finie dans un dictionnaire | `commit_reactions` | NaN, ±∞ | — | Rejet | `INVARIANT_VIOLATION` | Oui |
+| 13 | Stock initial invalide | `commit_reactions` | Q < 0, NaN, ±∞ | — | Rejet | `INVARIANT_VIOLATION` | Oui |
+| 14 | Consommation supérieure au stock | `commit_reactions` | C > Q (dépassement d'un ULP inclus) | — | Rejet | `INVARIANT_VIOLATION` | Oui |
+| 15 | Débordement de l'agrégation des consommations | `ResourceAllocator` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
+| 16 | Débordement de l'agrégation des productions | `compute_productions` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
+| 17 | Ordre `(Q − C) + P` : pas de débordement faux | `commit_reactions` | `Q + P` déborderait, `(Q − C) + P` reste fini | Q = P = 1,7e308, C = 1,7e308 | `OK(1)`, stock final `1,7e308` | — | — |
+| 18 | Débordement du stock final (résultat réel) | `commit_reactions` | `(Q − C) + P` non fini | Q = 1,7e308, C = 0, P = 1,7e308 | Rejet | `NUMERIC_OVERFLOW` | Oui |
+| 19 | Réaction inconnue | `compute_productions` | Identifiant absent de `reactions_by_id` | — | Rejet amont | `INVALID_CONFIG` | Oui |
+| 20 | Erreur tardive sur une allocation | `compute_productions` | Allocation invalide en dernière position | — | Rejet | Catégorie de cette erreur (D9) | Oui (aucun résultat partiel) |
+| 21 | Erreur tardive sur une cellule | `commit_reactions` | Cellule nulle ou hors plage en dernière position | — | Rejet | `INVALID_CELL` | Oui |
+| 22 | Atomicité en cas d'échec | `commit_reactions` | Plusieurs cellules, une invalide | — | Rejet global | Catégorie de l'erreur | Oui, toutes les cellules |
+| 23 | Permutation de l'ordre d'entrée des allocations | `ResourceAllocator` puis `compute_productions` | Allocations inversées | — | Dictionnaires de sortie identiques bit à bit | — | — |
+| 24 | Identifiants partiellement communs | `ResourceAllocator` | Même `organism_id`, `reaction_id` différent ; même `reaction_id`, `organism_id` différent | — | Aucune fusion ; triplets distincts | — | — |
+| 25 | Aucune allocation | `commit_reactions` | Dictionnaires vides | — | `OK_EMPTY` | — | Oui |
+
+**Notes de cohérence.**
+- Les cas 17 et 18 encadrent le contrat `(Q − C) + P` : le premier montre que l'ordre `(Q − C) + P` évite un débordement faux ; le second, un débordement réel.
+- Les assertions de valeur sur `OK(n)` suivent la décision D1 (03 §2.C) : `n` compte les couples distincts effectivement modifiés. Le cas 9 teste en particulier que `n` ne compte pas les flux.
+- La dérivation « pas de résidu négatif si `0 ≤ C ≤ Q` et `P ≥ 0` » (03 §2.C) est testée par les cas 5, 8 et 9, qui doivent tous produire `Q_final ≥ 0` sans clamp.
 
 #### 5.3.A Représentation géométrique float64 (01 §9.0, 02 §5.6, 03 §2.C)
 
@@ -346,13 +384,14 @@ Colonne « Statut » : **Exécuté (historique)** = exécuté sur l'implémentat
 | Rejet des chaînes malformées et des nombres JSON à la place des chaînes | 02 §8.1 | Aucun | **Bloqué : `SaveService` non implémenté** ; §5.3.F |
 | Sauvegarde autonome (fidélité binaire) | 02 §8 ; décision A | Aucun | **Bloqué : `SaveService` non implémenté** ; §5.3.F |
 | Restauration invalide ou incompatible | 02 §8.1, §8.2 ; décision C | Aucun | **Bloqué : `SaveService` non implémenté** ; §5.3.1, point 9 |
-| Avancement maximal (`compute_xi_max`), `limite_debit = 0` | 03 §2.D ; 01 §5.2 | Aucun | **Bloqué : `MetabolismEngine` non implémenté** |
-| Allocation concurrente par `(cell_id, substance_id)` | 03 §2.E ; 05 §6 | Aucun | ResourceAllocator implémenté (M-B) ; à compléter ; §5.3.1, point 1 |
+| Avancement maximal (`compute_xi_max`), `limite_debit = 0` | 03 §2.D ; 01 §5.2 | `test_metabolism_engine.gd` (76), `test_build_request.gd` (34) | Exécuté (PASS, 2027-01-01) ; `build_requests` et `compute_productions` restent à écrire |
+| Allocation concurrente par `(cell_id, substance_id)` | 03 §2.E ; 05 §6 | `test_resource_allocator.gd` (90), `test_resource_recalage.gd` (37) | Exécuté (PASS, 2027-01-01) ; cas à compléter ; §5.3.1, point 1 |
 | Réactifs multiples et stœchiométrie | 05 §6.4, §6.8 | Aucun | Partiel : ResourceAllocator implémenté (M-B) ; `MetabolismEngine.build_requests` non implémenté ; §5.3.1, point 2 |
 | Avancement effectif unique par réaction | 03 §2.E ; 05 §6.4 | Aucun | Partiel : ResourceAllocator implémenté (M-B) ; `MetabolismEngine.build_requests` non implémenté ; §5.3.1, point 3 |
 | Stock exploitable en M1 (τ = 0), conservation, rejet des négatifs ; neutralisation désactivée | 01 §9.3, T-14 ; 03 §2.C, §9.5 ; τ-01 | Aucun | `read_stock` implémenté (M-A) ; cas de neutralisation désactivée à compléter ; §5.3.1, point 4 |
 | Bilan énergétique pur (`compute_balance`), mortalité exacte, débordements, atomicité | 01 T-02 à T-05 ; 02 §3.10 ; 03 §2.G ; D1, D4, D6, D10 | Aucun | **Bloqué : `EnergySystem` non implémenté** ; §5.3.1, point 6 |
 | Gain métabolique agrégé et dissipation (`total_energy_gain`, `energy_dissipated`), classification D8/D9 | 03 §2.D ; D8, D9 | Aucun | **Bloqué : fonctions non implémentées** ; §5.3.1, point 6 |
+| Commit : agrégation amont, stock final `(Q − C) + P`, union des clés, débordements, atomicité, `OK` / `OK_EMPTY` | 03 §2.C, §2.D, §4 phase 4 ; CR-01 à CR-17 | Aucun | **À écrire** (composant `commit_reactions` non implémenté ; `compute_productions` non implémenté) ; §5.3.G |
 | Abandon atomique du cycle | 03 §1.1, §4 ; décision B | Aucun | **Bloqué : `SimulationEngine` non implémenté** ; §5.3.1, point 7 |
 
 ---
@@ -409,7 +448,7 @@ Ces points ne sont **pas** résolus par cette conception. Aucun n'est une décis
 | Arbitrage | Référence | Tests concernés |
 |-----------|-----------|-----------------|
 | Valeur de `ε_dir` | 01 §10.2 ; 02 §5.6 | Directions Cas A hors tolérance ; contrôle de `‖d‖ ≈ 1` (§5.3.C) |
-| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | 03 §10.1 ; suivi, point 1 | `commit_reactions` |
+| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | **Résolue sans tolérance** : recalage borné (01 §9.3, M-B.2) et comparaison exacte sans clamp (CR-06, CR-16) ; 03 §10.1 | `commit_reactions` (plus de blocage) |
 | Ordre définitif des tirages RNG | 01 §12.5 (point 2) | Déterminisme au-delà du tuplet ; tirages successifs (§5.3.E) |
 | Stratégie complète de dérivation RNG (bits, rejet, normalisation, sérialisation de l'identifiant) | 01 §12.5 (points 1, 3, 4, 5) ; 03 §10.12 | Conversion, rejet, normalisation, non-collision (§5.3.E) |
 | Comportement hors domaine de la conversion `n → u` | 01 §12.5 | Bornes `n < 0`, `n ≥ 2^53`, non-entiers (§5.3.E) |
@@ -449,7 +488,8 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - **Deuxième runner** : `Godot_v4.8-stable_win64_console.exe --headless --path D:/godot/aimergent --script res://tests/test_runner.gd`
 - **Version Godot** : `4.8.stable.official.6b1d9928d`
 - **Code de sortie** : `0` (les deux runners)
-- **Totaux** : **6 suites, 348 assertions réussies, 0 échec, 0 test invalide.**
+- **Totaux (historiques, 2026-12-30)** : **6 suites, 348 assertions réussies, 0 échec, 0 test invalide.**
+- **Exécution vérifiée le 2027-01-01** (même dépôt, Godot 4.8.stable, runners officiel et alternatif) : **11 suites, 611 assertions réussies, 0 échec**, code de sortie 0 pour les deux runners. Suites ajoutées depuis : `TestStockReading` (26), `TestMetabolismEngine` (76), `TestBuildRequest` (34), `TestResourceAllocator` (90), `TestRecalage` (37).
 - **Sortie** : aucune ligne d'erreur ni d'avertissement.
 - **Contrôle de sensibilité** (`TestEnvironmentGrid`, historique) : désactivation de la couverture de grille (2 échecs), élargissement de la borne haute d'indexation (1 échec), acceptation des stocks négatifs (2 échecs), garde de stock existant retirée (4 échecs), règle `grid_origin ≤ world_min` réintroduite (10 échecs), garde de cellule nulle retirée (erreurs runtime). Chaque mutation a été restaurée.
 - **Vérification de `default_grid.gd`** : non refaite dans cette exécution (§5.2).
@@ -465,7 +505,7 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - GDScript 4.x n'a pas d'exceptions : une erreur d'exécution dans un test peut interrompre la fonction. Le runner détecte un arrêt avant le nombre d'assertions déclaré, mais pas une erreur survenant après l'enregistrement de toutes les assertions (limite documentée dans `test_runner_main.gd`).
 - Les `null` passés comme paramètres typés (`Array[Cell]`, `Dictionary[int, Dictionary]`) et les non-dictionnaires comme valeurs de ce dictionnaire sont refusés par le moteur avant la fonction : aucun `OpResult`, et le processus ne se termine pas. Ils ne sont pas testables sans bloquer le runner ; voir `M1_In_Progress.md`, point 16.
 - **Reproductibilité et sauvegarde** : aucun test ne les couvre à ce jour ; aucune garantie multiplateforme n'est affirmée (§5.3.E, §5.3.F).
-- Paramètres de tolérance non fixés : `ε_dir` pour la validation des directions reste un arbitrage ouvert (§8). `τ = 0` pour les stocks (décision τ-01, ADR-0002). La tolérance d'arrondi de `commit_reactions` reste ouverte (§8). Toute tolérance éventuelle dans un autre domaine doit être définie par le contrat propre à ce domaine. Aucune tolérance géométrique implicite n'est autorisée par le contrat numérique float64.
+- Paramètres de tolérance non fixés : `ε_dir` pour la validation des directions reste un arbitrage ouvert (§8). `τ = 0` pour les stocks (décision τ-01, ADR-0002). Pour `commit_reactions`, aucune tolérance n'est autorisée : la comparaison `C ≤ Q` et le calcul `(Q − C) + P` sont exacts (03 §2.C, CR-06, CR-16). Toute tolérance éventuelle dans un autre domaine doit être définie par le contrat propre à ce domaine. Aucune tolérance géométrique implicite n'est autorisée par le contrat numérique float64.
 
 ---
 
@@ -478,3 +518,4 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - **Commit de référence à la date de mise à jour** : `e75041c` (branche `main`), arbre de travail propre à cette date.
 - **CI** : le run `52832202599` est signalé comme entièrement vert par l'utilisateur. Il n'a pas été vérifié depuis cette session (`gh` n'est pas disponible).
 - **Statut** : synchronisation et corrections commitées ; **validation humaine non accordée** ; contrat float64 non implémenté ; tests float64 non écrits et non exécutés.
+- **Synchronisation `commit_reactions` (2027-01-01)** : modification documentaire uniquement (03 §2.C, §2.D, §8, §10 ; 04 §5.3.G et matrice §6 ; suivi M1). Aucun test modifié ni ajouté.
