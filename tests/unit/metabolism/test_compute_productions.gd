@@ -167,7 +167,7 @@ func run_test(t: TestHarness) -> void:
 	t.ok(not r13a.is_error() and not r13b.is_error(), "13 : deux appels : succès")
 	t.eq(r13a.get_value(), r13b.get_value(), "13 : deux appels : résultat identique")
 
-	# --- Erreurs de configuration (INVALID_CONFIG, INVALID_REQUEST, INVALID_VALUE, INVALID_TYPE) ---
+	# --- Erreurs de configuration (INVALID_CONFIG, INVALID_VALUE, INVALID_TYPE) ---
 
 	# 14. Réaction référencée absente.
 	_check_error(t,
@@ -215,17 +215,17 @@ func run_test(t: TestHarness) -> void:
 		engine.compute_productions(_result([[1, 1, 1, 1.0]]), _reactions([_rx(1, [[3, -1.0]])])),
 		OpResult.ErrorCategory.INVALID_CONFIG, "22 : coefficient négatif")
 
-	# 23. result nul.
+	# 23. result nul : incohérence d'un résultat interne de confiance (D9) -> INVARIANT_VIOLATION.
 	_check_error(t,
 		engine.compute_productions(null, _reactions([_rx(1, [[3, 1.0]])])),
-		OpResult.ErrorCategory.INVALID_REQUEST, "23 : result nul")
+		OpResult.ErrorCategory.INVARIANT_VIOLATION, "23 : result nul")
 
-	# 24. Allocation nulle dans la liste.
+	# 24. Allocation nulle dans la liste : même classification (D9).
 	var res24 := AllocationResult.new()
 	res24.allocations.append(null)
 	_check_error(t,
 		engine.compute_productions(res24, _reactions([_rx(1, [[3, 1.0]])])),
-		OpResult.ErrorCategory.INVALID_REQUEST, "24 : allocation nulle")
+		OpResult.ErrorCategory.INVARIANT_VIOLATION, "24 : allocation nulle")
 
 	# --- Invariants internes (INVARIANT_VIOLATION) -----------------------------------------
 

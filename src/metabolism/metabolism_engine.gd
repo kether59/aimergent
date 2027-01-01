@@ -128,20 +128,20 @@ func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, 
 ## Aucune consommation, aucun stock lu ou écrit.
 ##
 ## Catégories d'erreur :
-##   INVALID_REQUEST     : result nul ; allocation nulle.
 ##   INVALID_CONFIG      : réaction absente ; clé de reactions_by_id ≠ reaction.reaction_id ;
 ##                         produit mal formé ; identifiant de substance < 1 ; coefficient ≤ 0.
 ##   INVALID_TYPE        : identifiant de substance non entier ; coefficient non numérique.
 ##   INVALID_VALUE       : coefficient non fini.
-##   INVARIANT_VIOLATION : xi_effective négatif, NaN ou infini (jamais corrigé).
+##   INVARIANT_VIOLATION : result nul ; allocation nulle ; xi_effective négatif, NaN ou infini (jamais corrigé).
+##                         AllocationResult est un résultat interne de confiance (D9) : ces cas sont une incohérence, non une requête invalide.
 ##   NUMERIC_OVERFLOW    : produit xi × coefficient non fini ; somme cumulée non finie.
 func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult:
 	if result == null:
-		return OpResult.error(OpResult.ErrorCategory.INVALID_REQUEST, "résultat d'allocation nul")
+		return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "résultat d'allocation nul")
 	# Vérification des nuls avant tri : le comparateur ne sait pas traiter une entrée nulle.
 	for alloc: ReactionAllocation in result.allocations:
 		if alloc == null:
-			return OpResult.error(OpResult.ErrorCategory.INVALID_REQUEST, "allocation nulle")
+			return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "allocation nulle")
 
 	var ordered: Array[ReactionAllocation] = result.allocations.duplicate()
 	ordered.sort_custom(_is_before_allocation)
