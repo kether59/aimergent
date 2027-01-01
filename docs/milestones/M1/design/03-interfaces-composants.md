@@ -4,7 +4,7 @@
 **Auteur** : OpenCode
 **Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées. La validation finale appartient à l'utilisateur.
 **Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
-**Synchronisation `commit_reactions` (2027-01-01)** : contrat CR-01 à CR-17 intégré (§2.C, contrat amont de `compute_productions` en §2.D) à partir des arbitrages explicites de l'utilisateur. Ni `commit_reactions` ni `compute_productions` ne sont implémentés. Valeur de retour `OK(n)` / `OK_EMPTY` fixée par la décision D1 (§2.C). Validation humaine de l'ensemble du contrat non accordée.
+**Synchronisation `commit_reactions` (2027-01-01)** : contrat CR-01 à CR-17 intégré (§2.C, contrat amont de `compute_productions` en §2.D) à partir des arbitrages explicites de l'utilisateur. `compute_productions` (PR #9) et `commit_reactions` sont implémentés selon ce contrat. Valeur de retour `OK(n)` / `OK_EMPTY` fixée par la décision D1 (§2.C). Validation humaine de l'ensemble du contrat non accordée.
 **Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5, §8).
 
 ---
@@ -169,7 +169,7 @@ Propriétés garanties :
 2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
-5. **Statut** : `read_stock` est implémenté (M-A, `origin/main`) et n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` : contrat synchronisé (CR-01 à CR-17, ci-dessus), non implémenté. Le blocage par une tolérance sur `stock_final ≥ 0` n'existe plus : la comparaison est exacte et aucun clamp n'est appliqué (CR-06, CR-16). `C_total ≤ Q` est garanti par le recalage de §2.E (décision M-B.2). L'allocation (`ResourceAllocator`) est implémentée ; `compute_productions` ne l'est pas et bloque l'implémentation de `commit_reactions` de bout en bout.
+5. **Statut** : `read_stock` est implémenté (M-A, `origin/main`) et n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` : contrat synchronisé (CR-01 à CR-17, ci-dessus), implémenté. Le blocage par une tolérance sur `stock_final ≥ 0` n'existe plus : la comparaison est exacte et aucun clamp n'est appliqué (CR-06, CR-16). `C_total ≤ Q` est garanti par le recalage de §2.E (décision M-B.2). L'allocation (`ResourceAllocator`) est implémentée ; `compute_productions` est implémenté (PR #9).
 6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
 8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
@@ -216,7 +216,7 @@ Ces trois cas ne sont plus ouverts. Une allocation interne incohérente n'est ja
 
 Les fonctions vérifient, avant tout calcul, les invariants dont elles dépendent (D9). Aucune donnée n'est saturée ni convertie en valeur de remplacement.
 
-**Contrat amont de `compute_productions` (CR-04, CR-13, CR-14).** Non implémenté : ce contrat fixe ce que `commit_reactions` reçoit.
+**Contrat amont de `compute_productions` (CR-04, CR-13, CR-14).** Implémenté (PR #9) : ce contrat fixe ce que `commit_reactions` reçoit.
 - Entrées : `result: AllocationResult` (allocations déjà triées par `(cell_id, organism_id, reaction_id)`), `reactions_by_id`.
 - Parcours des allocations dans l'ordre canonique `(cell_id, organism_id, reaction_id)`, puis des produits de chaque réaction dans l'ordre de sa liste `products`. Aucune itération sur l'ordre d'insertion d'un dictionnaire.
 - Correspondance des réactions : chaque entrée de `reactions_by_id` associe une clé `reaction_id` à une réaction dont le champ `reaction_id` est exactement cette clé. Une entrée dont le champ ne correspond pas à sa clé est une incohérence de configuration : `INVALID_CONFIG`. Ce n'est pas le cas `INVALID_REQUEST` de `energy_dissipated(allocation, reaction)` (D9), qui concerne une réaction fournie explicitement. `compute_productions` ne reçoit aucune réaction fournie séparément : il n'existe donc pas de cas `INVALID_REQUEST` dans ce contrat.
@@ -483,7 +483,7 @@ func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegist
 static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
 static func cell_for_position(p: Vec3d, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
 static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; implémentée (M-A) ; τ = 0 (décision τ-01)
-static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ ; contrat CR-01 à CR-17 (§2.C)
+static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # IMPLÉMENTÉ (2027-01-01) ; contrat CR-01 à CR-17 (§2.C)
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
 static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
 
@@ -491,7 +491,7 @@ static func verify_invariants(cells: Array[Cell]) -> OpResult                   
 func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> OpResult                              # value : float
 func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> OpResult   # value : ReactionRequest
 func build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Array[ReactionRequest]
-func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary imbriqué non typé cell_id → substance_id → float (§2.C, note 2) ; NON IMPLÉMENTÉ ; contrat amont §2.D
+func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary imbriqué non typé cell_id → substance_id → float (§2.C, note 2) ; IMPLÉMENTÉ (PR #9) ; contrat amont §2.D
 func total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : float
 func energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> OpResult   # value : float
 

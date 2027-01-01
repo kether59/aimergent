@@ -190,7 +190,7 @@ Autre test à écrire, sans bloc dédié : `MovementSystem.move` (01 T-05, T-16 
 
 #### 5.3.G Commit et agrégation amont (03 §2.C, §2.D, §2.E ; CR-01 à CR-17)
 
-Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Aucun test n'est écrit.** Chaque test est attribué au composant qui porte le calcul : `commit_reactions` ne teste jamais une agrégation qu'elle n'effectue pas (CR-05). Colonne « Absence de mutation » : toutes les cellules restent identiques après erreur.
+Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Tests écrits et passés (TestCommitReactions, 142 assertions, 2027-01-01).** Chaque test est attribué au composant qui porte le calcul : `commit_reactions` ne teste jamais une agrégation qu'elle n'effectue pas (CR-05). Colonne « Absence de mutation » : toutes les cellules restent identiques après erreur.
 
 | # | Cas | Composant testé | Préconditions | Entrée | Attendu | Catégorie | Absence de mutation |
 |---|---|---|---|---|---|---|---|
@@ -210,7 +210,7 @@ Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Aucun 
 | 14 | Consommation supérieure au stock | `commit_reactions` | C > Q (dépassement d'un ULP inclus) | — | Rejet | `INVARIANT_VIOLATION` | Oui |
 | 15 | Débordement de l'agrégation des consommations | `ResourceAllocator` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
 | 16 | Débordement de l'agrégation des productions | `compute_productions` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
-| 17 | Ordre `(Q − C) + P` : pas de débordement faux | `commit_reactions` | `Q + P` déborderait, `(Q − C) + P` reste fini | Q = P = 1,7e308, C = 1,7e308 | `OK(1)`, stock final `1,7e308` | — | — |
+| 17 | Ordre `(Q − C) + P` : pas de débordement faux | `commit_reactions` | `Q + P` déborderait, `(Q − C) + P` reste fini | Q = P = 1,7e308, C = 1,7e308 | `OK_EMPTY` : stock final `1,7e308` identique au stock initial, aucun couple modifié (D1) | — | — |
 | 18 | Débordement du stock final (résultat réel) | `commit_reactions` | `(Q − C) + P` non fini | Q = 1,7e308, C = 0, P = 1,7e308 | Rejet | `NUMERIC_OVERFLOW` | Oui |
 | 19 | Réaction inconnue | `compute_productions` | Identifiant absent de `reactions_by_id` | — | Rejet amont | `INVALID_CONFIG` | Oui |
 | 20 | Erreur tardive sur une allocation | `compute_productions` | Allocation invalide en dernière position | — | Rejet | Catégorie de cette erreur (D9) | Oui (aucun résultat partiel) |
@@ -391,7 +391,7 @@ Colonne « Statut » : **Exécuté (historique)** = exécuté sur l'implémentat
 | Stock exploitable en M1 (τ = 0), conservation, rejet des négatifs ; neutralisation désactivée | 01 §9.3, T-14 ; 03 §2.C, §9.5 ; τ-01 | Aucun | `read_stock` implémenté (M-A) ; cas de neutralisation désactivée à compléter ; §5.3.1, point 4 |
 | Bilan énergétique pur (`compute_balance`), mortalité exacte, débordements, atomicité | 01 T-02 à T-05 ; 02 §3.10 ; 03 §2.G ; D1, D4, D6, D10 | Aucun | **Bloqué : `EnergySystem` non implémenté** ; §5.3.1, point 6 |
 | Gain métabolique agrégé et dissipation (`total_energy_gain`, `energy_dissipated`), classification D8/D9 | 03 §2.D ; D8, D9 | Aucun | **Bloqué : fonctions non implémentées** ; §5.3.1, point 6 |
-| Commit : agrégation amont, stock final `(Q − C) + P`, union des clés, débordements, atomicité, `OK` / `OK_EMPTY` | 03 §2.C, §2.D, §4 phase 4 ; CR-01 à CR-17 | Aucun | **À écrire** (composant `commit_reactions` non implémenté ; `compute_productions` non implémenté) ; §5.3.G |
+| Commit : agrégation amont, stock final `(Q − C) + P`, union des clés, débordements, atomicité, `OK` / `OK_EMPTY` | 03 §2.C, §2.D, §4 phase 4 ; CR-01 à CR-17 | Aucun | **Écrit et passé** : `test_commit_reactions.gd` (142 assertions) ; `compute_productions` : `test_compute_productions.gd` (93) ; §5.3.G |
 | Abandon atomique du cycle | 03 §1.1, §4 ; décision B | Aucun | **Bloqué : `SimulationEngine` non implémenté** ; §5.3.1, point 7 |
 
 ---
@@ -490,6 +490,7 @@ Ces résultats datent de l'Implémentation 03. **Ils ne valident pas le contrat 
 - **Code de sortie** : `0` (les deux runners)
 - **Totaux (historiques, 2026-12-30)** : **6 suites, 348 assertions réussies, 0 échec, 0 test invalide.**
 - **Exécution vérifiée le 2027-01-01** (même dépôt, Godot 4.8.stable, runners officiel et alternatif) : **11 suites, 611 assertions réussies, 0 échec**, code de sortie 0 pour les deux runners. Suites ajoutées depuis : `TestStockReading` (26), `TestMetabolismEngine` (76), `TestBuildRequest` (34), `TestResourceAllocator` (90), `TestRecalage` (37).
+- **Exécution vérifiée (commit_reactions, 2027-01-01)** : **13 suites, 846 assertions réussies, 0 échec**, code de sortie 0 pour les deux runners. Suites ajoutées : `TestComputeProductions` (93), `TestCommitReactions` (142). Mutations de sensibilité sur `commit_reactions` : 7 sur 7 détectées (suppression du contrôle C ≤ Q, publication progressive, clamp, production finançant la consommation, epsilon, ordre (Q+P)−C, oubli du comptage).
 - **Sortie** : aucune ligne d'erreur ni d'avertissement.
 - **Contrôle de sensibilité** (`TestEnvironmentGrid`, historique) : désactivation de la couverture de grille (2 échecs), élargissement de la borne haute d'indexation (1 échec), acceptation des stocks négatifs (2 échecs), garde de stock existant retirée (4 échecs), règle `grid_origin ≤ world_min` réintroduite (10 échecs), garde de cellule nulle retirée (erreurs runtime). Chaque mutation a été restaurée.
 - **Vérification de `default_grid.gd`** : non refaite dans cette exécution (§5.2).
