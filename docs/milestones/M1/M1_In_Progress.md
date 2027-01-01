@@ -137,8 +137,9 @@ Mission conduite en TDD : tests écrits avant le code, échec constaté avant im
 
 ## 3 quater. Implémentation 03 — Environnement : géométrie, indexation, renouvellement, invariants
 
-- **Périmètre implémenté** : `AquaticEnvironment` (`src/data/aquatic_environment.gd`), `Cell` (`src/data/cell.gd`), `EnvironmentGrid` (`src/environment/environment_grid.gd`) avec `validate_geometry`, `cell_for_position`, `apply_renewal`, `verify_invariants`.
-- **Hors périmètre** : `read_stock` et `commit_reactions`. `read_stock` n'est plus bloqué par le seuil de neutralisation (τ = 0, ADR-0002) ; implémenté (M-A). `commit_reactions` : contrat synchronisé (section 5, point 21), non implémenté ; il dépend de `compute_productions`, non implémenté. Aucune tolérance matière ne le bloque pour `stock_final ≥ 0` (CR-06, CR-16).
+- **Périmètre implémenté** : `AquaticEnvironment` (`src/data/aquatic_environment.gd`), `Cell` (`src/data/cell.gd`), `EnvironmentGrid` (`src/environment/environment_grid.gd`) avec `validate_geometry`, `cell_for_position`, `read_stock` (M-A, non bloqué par le seuil de neutralisation, τ = 0, ADR-0002), `apply_renewal`, `verify_invariants`.
+- **Non implémenté** : `EnvironmentGrid.commit_reactions`. Son contrat est synchronisé (section 5, point 21, CR-01 à CR-17), mais il n'est pas encore codé. Sa dépendance amont, `MetabolismEngine.compute_productions`, n'est pas implémentée non plus. Aucune tolérance matière ne le bloque pour `stock_final ≥ 0` (CR-06, CR-16).
+- **Distinction** : implémentation présente (ci-dessus), contrat documenté (point 21), validation humaine non accordée.
 - **Écarts avec la conception** (à valider) : nom `AquaticEnvironment` au lieu de `Environment` (point 12) ; dictionnaires internes non typés, car Godot 4.8 refuse les collections typées imbriquées (point 13).
 - **Contrôle de sensibilité** : couverture de grille désactivée (2 échecs), borne haute d'indexation élargie (1 échec), stocks négatifs acceptés (2 échecs). Restaurés.
 - **Corrections de la mission corrective (commit `e556073`)** :
