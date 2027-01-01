@@ -7,8 +7,7 @@
 #   - vérification des invariants de stock (05 §5).
 #
 # read_stock : implémenté selon τ = 0 (ADR-0002) ; lecture pure, sans seuil de neutralisation.
-# Hors périmètre (bloqué) : commit_reactions dépend des tolérances d'arrondi non fixées
-# (05 §13, 01 §9.3) et de l'allocation (non implémentée).
+# commit_reactions : implémenté selon le contrat 03 §2.C (CR-01 à CR-17, D1) ; sans tolérance ni clamp.
 #
 # Toutes les opérations sont statiques : aucun état interne. Une erreur ne modifie
 # jamais les cellules (atomicité : calcul complet, puis écriture).
@@ -118,6 +117,130 @@ static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dic
 	for cell_id: int in pending:
 		cells[cell_id].substances = pending[cell_id]
 	return OpResult.ok_empty()
+
+
+# Application des échanges métaboliques d'un cycle (03 §2.C ; CR-01 à CR-17 ; D1).
+# Q_final = (Q − C) + P, pour chaque couple (cell_id, substance_id) de l'union des clés de consumed et produced.
+# C ≤ Q est vérifié exactement sur le stock initial : un produit ne finance jamais une consommation du cycle.
+# Aucun epsilon, aucun clamp. Une clé absente vaut 0 et n'est pas créée si le stock final reste nul.
+#
+# Valeur de succès : OpResult.ok(n), n = nombre de couples dont le stock final diffère exactement du stock
+# initial ; OpResult.ok_empty() si n = 0. Ne jamais utiliser ok() sans valeur.
+#
+# Atomicité : toutes les validations et tous les calculs précèdent l'unique écriture. Une erreur ne modifie
+# aucune cellule. Les dictionnaires d'entrée ne sont jamais modifiés.
+#
+# Catégories : INVALID_CELL (tableau nul, cellule nulle, cell_id hors plage) ; INVALID_TYPE (clé ou valeur de
+# mauvais type) ; INVALID_VALUE (substance_id < 1) ; INVARIANT_VIOLATION (quantité négative ou non finie,
+# stock initial invalide, consommation supérieure au stock, Q_final < 0) ; NUMERIC_OVERFLOW (Q − C ou Q_final
+# non fini).
+static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult:
+	# Phase 1 : validation structurelle et numérique des deux dictionnaires, sans mutation.
+	var touched: Dictionary = {}
+	var check_consumed: OpResult = _validate_flows(cells, consumed_by_cell, touched)
+	if check_consumed.is_error():
+		return check_consumed
+	var check_produced: OpResult = _validate_flows(cells, produced_by_cell, touched)
+	if check_produced.is_error():
+		return check_produced
+
+	# Stock initial de chaque cellule touchée : fini et ≥ 0 (parcours trié, erreur déterministe).
+	var touched_ids: Array[int] = []
+	for cid_key: Variant in touched:
+		touched_ids.append(cid_key)
+	touched_ids.sort()
+	for cid: int in touched_ids:
+		for sid_key: int in cells[cid].substances:
+			var stock: float = cells[cid].substances[sid_key]
+			if not is_finite(stock) or stock < 0.0:
+				return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "stock initial invalide (cell_id %d, substance %d)" % [cid, sid_key])
+
+	# Phase 2 : calcul de tous les couples et de tous les stocks finaux, sans écriture.
+	var pairs: Dictionary = {}
+	for flows: Dictionary in [consumed_by_cell, produced_by_cell]:
+		for cid_key: Variant in flows:
+			var per_substance: Dictionary = flows[cid_key]
+			for sid_key: Variant in per_substance:
+				pairs[Vector2i(int(cid_key), int(sid_key))] = true
+	var ordered: Array[Vector2i] = []
+	for pair_key: Variant in pairs:
+		ordered.append(pair_key)
+	ordered.sort()
+
+	var pending: Dictionary[int, Dictionary] = {}
+	var changed: int = 0
+	for pair: Vector2i in ordered:
+		var cid: int = pair.x
+		var sid: int = pair.y
+		var cell: Cell = cells[cid]
+		var q: float = float(cell.substances.get(sid, 0.0))
+		var c: float = _flow_value(consumed_by_cell, cid, sid)
+		var p: float = _flow_value(produced_by_cell, cid, sid)
+		if c > q:
+			return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "consommation supérieure au stock (cell_id %d, substance %d)" % [cid, sid])
+		var remaining: float = q - c
+		if not is_finite(remaining):
+			return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "Q − C non fini (cell_id %d, substance %d)" % [cid, sid])
+		var final_value: float = remaining + p
+		if not is_finite(final_value):
+			return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "stock final non fini (cell_id %d, substance %d)" % [cid, sid])
+		if final_value < 0.0:
+			return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "stock final négatif (cell_id %d, substance %d)" % [cid, sid])
+		# Couple non modifié (y compris clé absente dont le stock final reste nul) : rien à publier.
+		if final_value == q:
+			continue
+		if not pending.has(cid):
+			pending[cid] = cell.substances.duplicate()
+		var target: Dictionary = pending[cid]
+		target[sid] = final_value
+		changed += 1
+
+	# Phase 3 : écriture unique, uniquement lorsque tous les couples ont été validés et calculés.
+	var written: Array[int] = []
+	for cid_key: Variant in pending:
+		written.append(cid_key)
+	written.sort()
+	for cid: int in written:
+		cells[cid].substances = pending[cid]
+	if changed == 0:
+		return OpResult.ok_empty()
+	return OpResult.ok(changed)
+
+
+# Valide un dictionnaire de flux (cell_id -> substance_id -> quantité) sans le modifier.
+# Enregistre dans touched les cell_id rencontrés.
+static func _validate_flows(cells: Array[Cell], flows: Dictionary, touched: Dictionary) -> OpResult:
+	for cell_key: Variant in flows:
+		if typeof(cell_key) != TYPE_INT:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "cell_id non entier dans un flux")
+		var cid: int = cell_key
+		if cid < 0 or cid >= cells.size():
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CELL, "cell_id hors grille : %d" % cid)
+		if cells[cid] == null:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_CELL, "cellule nulle (cell_id %d)" % cid)
+		var per_substance: Variant = flows[cell_key]
+		if typeof(per_substance) != TYPE_DICTIONARY:
+			return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "flux par cellule non dictionnaire (cell_id %d)" % cid)
+		for sid_key: Variant in per_substance:
+			if typeof(sid_key) != TYPE_INT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "substance_id non entier (cell_id %d)" % cid)
+			if int(sid_key) < 1:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "substance_id inférieur à 1 (cell_id %d)" % cid)
+			var quantity: Variant = per_substance[sid_key]
+			if typeof(quantity) != TYPE_FLOAT:
+				return OpResult.error(OpResult.ErrorCategory.INVALID_TYPE, "quantité non flottante (cell_id %d, substance %d)" % [cid, int(sid_key)])
+			if not is_finite(quantity) or quantity < 0.0:
+				return OpResult.error(OpResult.ErrorCategory.INVARIANT_VIOLATION, "quantité négative ou non finie (cell_id %d, substance %d)" % [cid, int(sid_key)])
+		touched[cid] = true
+	return OpResult.ok_empty()
+
+
+# Quantité d'un couple dans un flux déjà validé ; absence = 0.
+static func _flow_value(flows: Dictionary, cid: int, sid: int) -> float:
+	if not flows.has(cid):
+		return 0.0
+	var per_substance: Dictionary = flows[cid]
+	return float(per_substance.get(sid, 0.0))
 
 
 # Lecture pure d'un stock par la politique de tolérance centralisée (03 §6, 03 §9.5 ; τ = 0, ADR-0002).

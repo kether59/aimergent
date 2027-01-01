@@ -56,6 +56,7 @@ func run_tests() -> void:
 		["TestResourceAllocator", "res://tests/unit/metabolism/test_resource_allocator.gd"],
 		["TestRecalage", "res://tests/unit/metabolism/test_resource_recalage.gd"],
 		["TestComputeProductions", "res://tests/unit/metabolism/test_compute_productions.gd"],
+		["TestCommitReactions", "res://tests/unit/environment/test_commit_reactions.gd"],
 	]
 
 	print("Running AIMERGENT M1 tests...")

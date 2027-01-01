@@ -15,11 +15,11 @@ Le projet est en **milestone M1** (en cours). État réel du dépôt :
 | Implémentation 01 : `OpResult`, `Substance`, `SubstanceRegistry` | Réalisée |
 | Implémentation 02 : `MetabolicReaction`, `ReactionValidator` | Réalisée |
 | Implémentation 03 : `Cell`, `AquaticEnvironment`, `EnvironmentGrid` | Réalisée, **non validée** formellement |
-| Métabolisme et allocation (partiels) | Implémentés : `MetabolismEngine.compute_xi_max` et `build_request`, `ResourceAllocator.resolve_concurrent`, `EnvironmentGrid.read_stock`. Non implémentés : `build_requests`, `compute_productions`, `commit_reactions`. |
-| Implémentation 04 | **Non commencée.** `read_stock` n'est plus bloqué par le seuil (τ = 0, ADR-0002) ; `commit_reactions` : contrat synchronisé (CR-01 à CR-17, 2027-01-01), non implémenté ; dépend de `compute_productions`, non implémenté. |
+| Métabolisme, allocation et commit (partiels) | Implémentés : `MetabolismEngine.compute_xi_max`, `build_request` et `compute_productions` ; `ResourceAllocator.resolve_concurrent` ; `EnvironmentGrid.read_stock` et `commit_reactions`. Non implémenté : `build_requests`. |
+| Implémentation 04 | **Non commencée.** Ses dépendances `compute_productions` et `commit_reactions` sont implémentées (contrat CR-01 à CR-17, validation humaine non accordée) ; `build_requests` et le moteur de cycle ne le sont pas. |
 | Scène principale et démarrage complet du projet | **Non réalisés** : aucune scène n'existe encore |
 
-Les tests unitaires couvrent les classes de production. Dernier résultat connu : 11 suites, 611 assertions, 0 échec, exécutées le 1er janvier 2027 (Godot 4.8.stable, runners officiel et alternatif). Ce résultat n'a pas été relancé lors de cette mission documentaire : il est repris du dernier run connu.
+Les tests unitaires couvrent les classes de production. Dernier résultat connu : 13 suites, 846 assertions, 0 échec, exécutées le 1er janvier 2027 (Godot 4.8.stable, runners officiel et alternatif).
 
 Le suivi détaillé, les décisions et les questions ouvertes sont dans [`docs/milestones/M1/M1_In_Progress.md`](docs/milestones/M1/M1_In_Progress.md).
 

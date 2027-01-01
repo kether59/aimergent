@@ -64,8 +64,8 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 ## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
 
 - **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il est implémenté (M-A). **ε_dir n'en fait pas partie.**
-- **`commit_reactions`** : la règle de `stock_final ≥ 0` ne bloque plus ; elle est garantie sans tolérance par `C ≤ Q` exact et `(Q − C) + P` (03 §2.C, 2027-01-01). Restent à implémenter `compute_productions` (contrat amont, 03 §2.D) et `commit_reactions`. `ResourceAllocator` est présent (M-B).
-- L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que `compute_productions` et `commit_reactions` ne sont pas implémentés (contrat de `commit_reactions` : 03 §2.C, CR-01 à CR-17).
+- **`commit_reactions`** : la règle de `stock_final ≥ 0` ne bloque plus ; elle est garantie sans tolérance par `C ≤ Q` exact et `(Q − C) + P` (03 §2.C, 2027-01-01). `compute_productions` (03 §2.D, PR #9) et `commit_reactions` sont implémentés (2027-01-01). `ResourceAllocator` est présent (M-B).
+- L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle reste bloquée par le moteur de cycle et `build_requests`, non implémentés ; ses dépendances `compute_productions` et `commit_reactions` sont implémentées (contrat de `commit_reactions` : 03 §2.C, CR-01 à CR-17).
 
 ---
 

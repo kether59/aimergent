@@ -1,7 +1,7 @@
 # AIMERGENT M1 — Tests de l'environnement : géométrie, indexation, renouvellement, invariants
 # (production : src/data/aquatic_environment.gd, src/data/cell.gd, src/environment/environment_grid.gd)
 # Référence : 01 §9.1, T-11, T-18 ; 02 §5.5 (cell_id) ; 05 §5 et §7.3 ; décision D (cell_id = x + nx·(y + ny·z)).
-# Hors périmètre : read_stock, commit_reactions (bloqués par la politique de tolérance, 05 §13).
+# commit_reactions est testé dans test_commit_reactions.gd ; read_stock dans test_stock_reading.gd.
 # Convention : expose `run_test(t: TestHarness)` et `expected_assertions()`.
 # Chaque test construit ses propres objets : indépendant de l'ordre d'exécution.
 
