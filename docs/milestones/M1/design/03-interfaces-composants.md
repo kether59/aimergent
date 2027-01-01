@@ -4,7 +4,7 @@
 **Auteur** : OpenCode
 **Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées. La validation finale appartient à l'utilisateur.
 **Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
-**Synchronisation `commit_reactions` (2027-01-01)** : contrat CR-01 à CR-17 intégré (§2.C, contrat amont de `compute_productions` en §2.D) à partir des arbitrages explicites de l'utilisateur. Ni `commit_reactions` ni `compute_productions` ne sont implémentés. Validation humaine de ce contrat non accordée ; points restant ouverts : §10, points 18 et 19.
+**Synchronisation `commit_reactions` (2027-01-01)** : contrat CR-01 à CR-17 intégré (§2.C, contrat amont de `compute_productions` en §2.D) à partir des arbitrages explicites de l'utilisateur. Ni `commit_reactions` ni `compute_productions` ne sont implémentés. Valeur de retour `OK(n)` / `OK_EMPTY` fixée par la décision D1 (§2.C). Validation humaine de l'ensemble du contrat non accordée.
 **Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5, §8).
 
 ---
@@ -124,9 +124,16 @@ Orientation A (CR-01) : agrégation par cellule et substance, vérification stri
 Le modèle est celui de `apply_renewal`. Aucune primitive d'écriture unitaire n'est introduite. En cas d'erreur, aucune cellule n'est modifiée.
 
 **Résultat (CR-17).**
-- `OK_EMPTY` : aucune valeur de stock n'est effectivement modifiée (valeur finale égale à la valeur initiale ; une clé absente traitée comme `0`, et ne devenant pas présente à `0`).
-- `OK` : au moins une valeur de stock est effectivement modifiée.
-- **Point ouvert (§10, point 18)** : `OpResult.ok()` refuse une valeur nulle, et `commit_reactions` n'a pas de valeur naturelle à retourner. La valeur transportée par `OK` n'est pas définie ; ce point n'est pas tranché ici.
+**Valeur de retour (décision D1 validée par l'utilisateur, 2027-01-01).**
+- `OK` : au moins un couple est effectivement modifié. Retour : `OpResult.ok(n)`, où `n` est un entier égal au nombre de couples distincts `(cell_id, substance_id)` dont la valeur finale du stock diffère exactement de sa valeur initiale.
+- `OK_EMPTY` : zéro couple effectivement modifié. Retour : `OpResult.ok_empty()`. `OpResult.ok()` sans valeur n'est jamais utilisé, car il exige une valeur non nulle.
+
+**Définition de « effectivement modifié » (D1).**
+- Comparaison exacte des valeurs float64 ; aucune tolérance.
+- Une clé absente est interprétée comme un stock nul. Si son stock final reste nul, elle n'est pas créée et n'est pas comptée.
+- Une clé existante n'est pas comptée si sa valeur finale est identique à sa valeur initiale.
+- Plusieurs modifications d'une même cellule comptent séparément si elles concernent des substances différentes ; une même substance présente dans plusieurs cellules compte séparément par cellule.
+- Le nombre ne compte ni les organismes, ni les réactions, ni les flux : seulement les couples distincts effectivement modifiés.
 
 **Erreurs (§2.C, ligne « Erreurs possibles »).**
 | Cas | Catégorie |
@@ -212,8 +219,9 @@ Les fonctions vérifient, avant tout calcul, les invariants dont elles dépenden
 **Contrat amont de `compute_productions` (CR-04, CR-13, CR-14).** Non implémenté : ce contrat fixe ce que `commit_reactions` reçoit.
 - Entrées : `result: AllocationResult` (allocations déjà triées par `(cell_id, organism_id, reaction_id)`), `reactions_by_id`.
 - Parcours des allocations dans l'ordre canonique `(cell_id, organism_id, reaction_id)`, puis des produits de chaque réaction dans l'ordre de sa liste `products`. Aucune itération sur l'ordre d'insertion d'un dictionnaire.
-- Pour chaque allocation : réaction introuvable dans `reactions_by_id` → `INVALID_CONFIG` ; `reaction_id` incohérent avec une réaction explicitement fournie → `INVALID_REQUEST` ; `xi_effective` négatif ou non fini → `INVARIANT_VIOLATION` (D9).
-- Pour chaque produit `[s, b]` : `p = xi_effective × b`, finitude contrôlée ; puis `P(c,s) += p`, finitude contrôlée après chaque addition. Débordement → `NUMERIC_OVERFLOW` (D6).
+- Correspondance des réactions : chaque entrée de `reactions_by_id` associe une clé `reaction_id` à une réaction dont le champ `reaction_id` est exactement cette clé. Une entrée dont le champ ne correspond pas à sa clé est une incohérence de configuration : `INVALID_CONFIG`. Ce n'est pas le cas `INVALID_REQUEST` de `energy_dissipated(allocation, reaction)` (D9), qui concerne une réaction fournie explicitement. `compute_productions` ne reçoit aucune réaction fournie séparément : il n'existe donc pas de cas `INVALID_REQUEST` dans ce contrat.
+- Pour chaque allocation : si `allocation.reaction_id` est absent de `reactions_by_id` → `INVALID_CONFIG`. Si `xi_effective` est négatif ou non fini dans l'`AllocationResult` interne → `INVARIANT_VIOLATION` (D9).
+- Pour chaque produit `[s, b]` de la réaction : contribution `p = xi_effective × b` (coefficient de produit `b` strictement positif, validé par `ReactionValidator`), finitude contrôlée ; puis `P(c,s) += p` dans l'ordre canonique, finitude contrôlée après chaque addition. Débordement arithmétique → `NUMERIC_OVERFLOW` (D6).
 - Sortie : `cell_id → substance_id → P_total`. Une clé apparaissant dans les produits d'une allocation figure dans le résultat, y compris avec la valeur `0.0` si `xi_effective = 0`.
 - Aucune consommation n'est calculée ici : elle appartient à `ResourceAllocator`. Aucun stock n'est lu ni écrit.
 
@@ -284,7 +292,7 @@ En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`
 
 **Décision D10 — contrat de `compute_balance`.** Le calcul est intégralement réalisé et validé avant tout retour. En cas d'erreur, aucun résultat partiel n'est retourné. Le composant appelant n'applique le résultat que si l'opération a réussi, puis écrit `reserves` et `alive` sur l'organisme de `next` (D4). Une erreur de phase invalide le cycle complet (décision B, 03 §1.1 règle 5). Le surplus dissipé n'est pas exposé dans le résultat, faute de justification (D10).
 
-**Décision D1 — comparaisons énergétiques.** Toutes les comparaisons énergétiques (`reserves_finales ≤ 0`, bornage à `reserves_max`, validations de domaine) sont exactes en float64, sans epsilon ni tolérance implicite. Cette décision ne s'étend ni à la matière (tolérance du stock final de `commit_reactions`, toujours ouverte, §10.1) ni à la géométrie (comparaisons strictes, 06 §2).
+**Décision D1 — comparaisons énergétiques.** Toutes les comparaisons énergétiques (`reserves_finales ≤ 0`, bornage à `reserves_max`, validations de domaine) sont exactes en float64, sans epsilon ni tolérance implicite. Cette décision ne s'étend ni à la matière (la vérification du stock final de `commit_reactions` est exacte et sans tolérance, CR-06, CR-16 ; les autres tolérances matière restent ouvertes, §10.1) ni à la géométrie (comparaisons strictes, 06 §2).
 
 **Décision D2 — valeurs de paramètres.** Aucune valeur de production n'est fixée. Les tests utilisent des fixtures locales explicites, non normatives. Les paramètres `maintenance_cost_per_second`, `movement_cost`, `reserves_max`, `reserves_initiales`, `energie_attribuee_par_UR` et `fraction_recuperee` restent sans valeur de production validée (01 §15.1-15.2).
 
@@ -639,7 +647,7 @@ Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState`
 
 Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
-1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. `C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné (§2.E, 01 §9.3, décision M-B.2). La tolérance sur `stock_final ≥ 0` n'existe pas : elle est exclue par CR-06 et CR-16 (comparaison exacte, aucun clamp). Les autres domaines de tolérance (01 §9.3, notamment les bilans matière du domaine UQS) restent à définir.
+1. **Tolérances d'arrondi (ne bloquent plus `commit_reactions`).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. `C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné (§2.E, 01 §9.3, décision M-B.2). La tolérance sur `stock_final ≥ 0` n'existe pas : elle est exclue par CR-06 et CR-16 (comparaison exacte, aucun clamp). Les autres domaines de tolérance (01 §9.3, notamment les bilans matière du domaine UQS) restent à définir.
 2. **Convention `D = 0` — résolue.** Alignée sur 01 §9.3 (`f = 0`) ; 05 §6.3 est harmonisé. Sans effet sur les résultats (`ξ_alloué = 0`).
 3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
 4. **Convention `cell_id` — résolue (décision humaine D).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5), appliquée à l'indice `(x, y, z)` de 01 §9.1 et à 05 §3.
@@ -656,8 +664,8 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 15. **Nom du composant de localisation.** La section 2.C décrit le composant `EnvironmentGrid`. Le nom `CellLookupSystem`, employé dans la mission de synchronisation, ne figure dans aucun document ; il n'a pas été introduit. Un arbitrage de nommage reste possible.
 16. **Nom de la structure `Vec3d`.** Nom de travail, à confirmer à l'implémentation.
 17. **Entiers supérieurs à 2^53 (par exemple `seed`).** L'exactitude de leur relecture par le lecteur JSON de Godot n'est pas vérifiée (02 §8.3). Une borne sur les entiers reste à décider.
-18. **Valeur transportée par `OK` (`commit_reactions`, CR-17).** `OpResult.ok()` refuse une valeur nulle. Aucune valeur n'est définie pour le cas où au moins un stock est modifié ; `OK_EMPTY` reste le seul retour sans valeur. Arbitrage humain requis.
-19. **Définition de « stock effectivement modifié » (CR-17).** Proposition de lecture : valeur finale différente de la valeur initiale, comparaison exacte. À confirmer, notamment pour une clé absente dont le résultat serait `0`.
+18. **Valeur transportée par `OK` (`commit_reactions`, CR-17) — résolu (décision D1, 2027-01-01).** `OK` transporte `n`, nombre de couples `(cell_id, substance_id)` effectivement modifiés (`OpResult.ok(n)`) ; `OK_EMPTY` si `n = 0`. Voir §2.C.
+19. **Définition de « stock effectivement modifié » (CR-17) — résolu (décision D1, 2027-01-01).** Valeur finale différente de la valeur initiale, comparaison exacte float64, sans tolérance ; clé absente traitée comme `0`, non créée si le résultat reste nul. Voir §2.C.
 
 ## 11. Conformité M0 / M1
 

@@ -194,23 +194,23 @@ Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Aucun 
 
 | # | Cas | Composant testé | Préconditions | Entrée | Attendu | Catégorie | Absence de mutation |
 |---|---|---|---|---|---|---|---|
-| 1 | Allocation unique | `ResourceAllocator` puis `commit_reactions` (chaîne) | Cellule avec S = 5 | C = 2, P = 0 | `OK`, S = 3 | — | — |
+| 1 | Allocation unique | `ResourceAllocator` puis `commit_reactions` (chaîne) | Cellule avec S = 5 | C = 2, P = 0 | `OK(1)`, S = 3 | — | — |
 | 2 | Allocations multiples, même cellule et substance | `ResourceAllocator` (agrégation D et consommation) | Deux réactions consomment `s` | Allocations | Une seule valeur `C` transmise ; aucune réagrégation dans `commit` | — | — |
 | 3 | Substances différentes dans une cellule | `commit_reactions` | Deux clés | C sur deux clés | Chaque clé traitée seule | — | — |
 | 4 | Même substance, plusieurs cellules | `commit_reactions` | Deux cellules | C par cellule | Pas de propagation entre cellules | — | — |
-| 5 | Consommation égale au stock | `commit_reactions` | C = Q | — | `OK`, S = 0 | — | — |
+| 5 | Consommation égale au stock | `commit_reactions` | C = Q | — | `OK(1)`, S = 0 | — | — |
 | 6 | Dépassement d'un ULP | `commit_reactions` | C = Q + 1 ULP | — | Rejet | `INVARIANT_VIOLATION` | Oui |
-| 7 | Production seule | `commit_reactions` | C absent, P > 0 | — | `OK`, S + P | — | — |
-| 8 | Consommation et production de la même substance | `commit_reactions` | C ≤ Q, P > 0 | — | `OK` ; valeur `(Q − C) + P` exacte | — | — |
-| 9 | Union des clés | `commit_reactions` | Clé présente seulement dans `produced` | P > 0 | Cellule mise à jour ; clé présente seulement dans `consumed` traitée comme P = 0 | — | — |
-| 10 | Consommation ou production nulle présente | `commit_reactions` | Entrée à `0.0` | — | `OK_EMPTY` si aucune valeur modifiée | — | — |
+| 7 | Production seule | `commit_reactions` | C absent, P > 0 | — | `OK(1)`, S + P | — | — |
+| 8 | Consommation et production de la même substance | `commit_reactions` | C ≤ Q, P > 0 | — | `OK(1)` ; valeur `(Q − C) + P` exacte | — | — |
+| 9 | Union des clés | `commit_reactions` | Clé présente seulement dans `produced` ; clé présente seulement dans `consumed` | P > 0 ; C > 0 | `OK(n)` avec `n` = nombre de couples effectivement modifiés ; clé présente seulement dans `consumed` traitée comme P = 0 | — | — |
+| 10 | Consommation ou production nulle présente | `commit_reactions` | Entrée à `0.0`, stock final identique | C = 0, P = 0 | `OK_EMPTY` (aucun couple modifié) ; clé absente non créée | — | — |
 | 11 | Quantité négative dans un dictionnaire | `commit_reactions` | C < 0 ou P < 0 | — | Rejet | `INVARIANT_VIOLATION` | Oui |
 | 12 | Quantité non finie dans un dictionnaire | `commit_reactions` | NaN, ±∞ | — | Rejet | `INVARIANT_VIOLATION` | Oui |
 | 13 | Stock initial invalide | `commit_reactions` | Q < 0, NaN, ±∞ | — | Rejet | `INVARIANT_VIOLATION` | Oui |
 | 14 | Consommation supérieure au stock | `commit_reactions` | C > Q (dépassement d'un ULP inclus) | — | Rejet | `INVARIANT_VIOLATION` | Oui |
 | 15 | Débordement de l'agrégation des consommations | `ResourceAllocator` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
 | 16 | Débordement de l'agrégation des productions | `compute_productions` | Somme non finie | — | Rejet amont | `NUMERIC_OVERFLOW` | Oui |
-| 17 | Ordre `(Q − C) + P` : pas de débordement faux | `commit_reactions` | `Q + P` déborderait, `(Q − C) + P` reste fini | Q = P = 1,7e308, C = 1,7e308 | Résultat fini `1,7e308`, accepté | — | — |
+| 17 | Ordre `(Q − C) + P` : pas de débordement faux | `commit_reactions` | `Q + P` déborderait, `(Q − C) + P` reste fini | Q = P = 1,7e308, C = 1,7e308 | `OK(1)`, stock final `1,7e308` | — | — |
 | 18 | Débordement du stock final (résultat réel) | `commit_reactions` | `(Q − C) + P` non fini | Q = 1,7e308, C = 0, P = 1,7e308 | Rejet | `NUMERIC_OVERFLOW` | Oui |
 | 19 | Réaction inconnue | `compute_productions` | Identifiant absent de `reactions_by_id` | — | Rejet amont | `INVALID_CONFIG` | Oui |
 | 20 | Erreur tardive sur une allocation | `compute_productions` | Allocation invalide en dernière position | — | Rejet | Catégorie de cette erreur (D9) | Oui (aucun résultat partiel) |
@@ -222,7 +222,7 @@ Matrice TDD du contrat `commit_reactions`, synchronisée le 2027-01-01. **Aucun 
 
 **Notes de cohérence.**
 - Les cas 17 et 18 encadrent le contrat `(Q − C) + P` : le premier montre que l'ordre `(Q − C) + P` évite un débordement faux ; le second, un débordement réel.
-- Le cas 10 suppose que la lecture de `OK` ou `OK_EMPTY` suit CR-17 ; la valeur transportée par `OK` est un point ouvert (03 §10, point 18), qui bloque l'assertion exacte de ce cas.
+- Les assertions de valeur sur `OK(n)` suivent la décision D1 (03 §2.C) : `n` compte les couples distincts effectivement modifiés. Le cas 9 teste en particulier que `n` ne compte pas les flux.
 - La dérivation « pas de résidu négatif si `0 ≤ C ≤ Q` et `P ≥ 0` » (03 §2.C) est testée par les cas 5, 8 et 9, qui doivent tous produire `Q_final ≥ 0` sans clamp.
 
 #### 5.3.A Représentation géométrique float64 (01 §9.0, 02 §5.6, 03 §2.C)
@@ -448,7 +448,7 @@ Ces points ne sont **pas** résolus par cette conception. Aucun n'est une décis
 | Arbitrage | Référence | Tests concernés |
 |-----------|-----------|-----------------|
 | Valeur de `ε_dir` | 01 §10.2 ; 02 §5.6 | Directions Cas A hors tolérance ; contrôle de `‖d‖ ≈ 1` (§5.3.C) |
-| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | 03 §10.1 ; suivi, point 1 | `commit_reactions` |
+| Tolérance d'arrondi dans `C_total ≤ Q` et `stock_final ≥ 0` | **Résolue sans tolérance** : recalage borné (01 §9.3, M-B.2) et comparaison exacte sans clamp (CR-06, CR-16) ; 03 §10.1 | `commit_reactions` (plus de blocage) |
 | Ordre définitif des tirages RNG | 01 §12.5 (point 2) | Déterminisme au-delà du tuplet ; tirages successifs (§5.3.E) |
 | Stratégie complète de dérivation RNG (bits, rejet, normalisation, sérialisation de l'identifiant) | 01 §12.5 (points 1, 3, 4, 5) ; 03 §10.12 | Conversion, rejet, normalisation, non-collision (§5.3.E) |
 | Comportement hors domaine de la conversion `n → u` | 01 §12.5 | Bornes `n < 0`, `n ≥ 2^53`, non-entiers (§5.3.E) |
