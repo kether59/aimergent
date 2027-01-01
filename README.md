@@ -20,7 +20,7 @@ Le projet est en **milestone M1** (en cours). État réel du dépôt :
 | Implémentation 04 | **Non commencée.** Ses dépendances `compute_productions` et `commit_reactions` sont implémentées (contrat CR-01 à CR-17, validation humaine non accordée) ; `build_requests` et le moteur de cycle ne le sont pas. |
 | Scène principale et démarrage complet du projet | **Non réalisés** : aucune scène n'existe encore |
 
-Les tests unitaires couvrent les classes de production. Dernier résultat connu : 15 suites, 1053 assertions, 0 échec, exécutées le 1er janvier 2027 (Godot 4.8.stable, runners officiel et alternatif).
+Les tests unitaires couvrent les classes de production. Dernier résultat connu : 15 suites, 1089 assertions, 0 échec, exécutées le 1er janvier 2027 (Godot 4.8.stable, runners officiel et alternatif).
 
 Le suivi détaillé, les décisions et les questions ouvertes sont dans [`docs/milestones/M1/M1_In_Progress.md`](docs/milestones/M1/M1_In_Progress.md).
 

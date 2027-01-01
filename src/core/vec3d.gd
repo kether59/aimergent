@@ -14,15 +14,14 @@
 #     nouvel objet ou un OpResult.
 #
 # Choix d'implémentation (non tranchés par les documents) :
-#   - Norme et normalisation par mise à l'échelle : m = max(|x|, |y|, |z|) ;
-#     r = (x/m, y/m, z/m), dont chaque composante est dans [-1, 1] ; s = Σ r² ∈ [1, 3] ;
-#     norme = m·√s ; unitaire = r/√s. Aucun carré de grandeur brute n'est calculé,
-#     donc ni débordement ni sous-débordement parasites.
-#     Frontière : NUMERIC_OVERFLOW est décidé sur le résultat calculé m·√s (non fini).
-#     Le calcul arrondit à chaque opération (division, racine, produit) : il n'est
-#     pas garanti arrondi correct. Près de float64 max, il peut donc diverger du
-#     résultat exact d'environ un ulp (ex. norm(max, 2^-26·max, 0) retourne max,
-#     alors que l'exact dépasse max de ~1 ulp). Ce cas est testé comme limite connue.
+#   - Norme (contrat A) : classification mathématiquement exacte, ||v|| > F.
+#     Chemins : B0 au plus une composante non nulle (norme = m) ; B1 m <= 2^1023 ;
+#     B2 m = F (overflow si une autre composante est non nulle) ; B3 2^1023 < m < F
+#     avec décision flottante à marge 2^-46 et repli exact entier (comparaison de
+#     Σ mᵢ²·2^(2eᵢ) à F², sans arrondi). Valeur : min(m·√s_f, F), jamais inférieure à m.
+#     Hypothèse : IEEE 754 binary64, arrondi au plus proche, sans FMA supposée.
+#   - Normalisation : r = v/m, unitaire = r/√s, sans calcul de la norme réelle.
+#   - Pas de garantie d'arrondi correct de la norme ni de la normalisation.
 #   - Distance : différences directes. Une différence qui déborde implique une
 #     distance supérieure à float64 max (elle lui est au moins égale en valeur
 #     absolue) : NUMERIC_OVERFLOW est alors le résultat réel.
@@ -70,21 +69,32 @@ func dot(other: Vec3d) -> OpResult:
 	return OpResult.ok(total)
 
 
-## Norme euclidienne mise à l'échelle. Retourne OpResult dont la valeur est un float >= 0.
-## Le vecteur nul donne 0.0 (norme définie, pas une direction). NUMERIC_OVERFLOW
-## si le résultat calculé m·√s n'est pas fini (voir la frontière dans l'en-tête).
+## Norme euclidienne, contrat A : NUMERIC_OVERFLOW si et seulement si ||v|| > F
+## (F = plus grand float64 fini), décidé mathématiquement et non par l'arrondi.
+## Sinon la valeur retournée est finie, >= max|composante|, > 0 si v n'est pas nul.
+## Aucun arrondi correct n'est garanti. Le vecteur nul donne exactement 0.0.
 func norm() -> OpResult:
 	if not has_finite_components():
 		return OpResult.error(OpResult.ErrorCategory.INVALID_VALUE, "norme : composante non finie")
-	var scale: float = _max_abs()
-	if scale == 0.0:
+	var m: float = _max_abs()
+	if m == 0.0:
 		return OpResult.ok(0.0)
-	var ratio: Vec3d = _ratios(scale)
-	var root: float = sqrt(ratio.x * ratio.x + ratio.y * ratio.y + ratio.z * ratio.z)
-	var length: float = scale * root
-	if not is_finite(length):
-		return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norme : résultat non représentable en float64")
-	return OpResult.ok(length)
+	# B0 : au plus une composante non nulle, norme exacte = m (m <= F, donc valide).
+	if _nonzero_count() <= 1:
+		return OpResult.ok(m)
+	# B2 : m = F et une autre composante non nulle : ||v||² > F² exactement.
+	if m == _max_float():
+		return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norme : ||v|| > float64 max")
+	# B1 : m <= 2^1023 => ||v|| <= sqrt(3)·2^1023 < F.
+	if m <= pow(2.0, 1023.0):
+		return OpResult.ok(_scaled_norm(m))
+	# B3 : 2^1023 < m < F. Décision flottante à marge, repli exact si indécidable.
+	var decision: int = _fast_decision(m)
+	if decision == 1:
+		return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norme : ||v|| > float64 max (chemin rapide)")
+	if decision == 2 and _exact_exceeds_max_squared(x, y, z):
+		return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norme : ||v|| > float64 max (repli exact)")
+	return OpResult.ok(_scaled_norm(m))
 
 
 ## Distance euclidienne entre self et other. Échec si une différence de composante
@@ -161,3 +171,156 @@ static func _clamp_component(value: float, low: float, high: float) -> float:
 	if value > high:
 		return high
 	return value
+
+
+# --- Norme : helpers du contrat A -------------------------------------------------
+
+const _LIMB_BITS: int = 24
+const _LIMB_MASK: int = 16777215  # 2^24 - 1
+const _EXP_OFFSET: int = 2148     # 2 · 1074 : décale toutes les puissances en positif
+const _F_MANT: int = 9007199254740991  # 2^53 - 1 : F = _F_MANT · 2^_F_EXP
+const _F_EXP: int = 971
+
+
+# Plus grand float64 fini : (2 - 2^-52) · 2^1023.
+static func _max_float() -> float:
+	return (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
+
+
+func _nonzero_count() -> int:
+	var count: int = 0
+	if x != 0.0:
+		count += 1
+	if y != 0.0:
+		count += 1
+	if z != 0.0:
+		count += 1
+	return count
+
+
+# Norme mise à l'échelle : m·√s, avec s = Σ(v/m)² ∈ [1, 3]. Borné par F.
+# Valeur >= m (s >= 1 car le terme du maximum vaut exactement 1). Pas de garantie d'arrondi correct.
+func _scaled_norm(m: float) -> float:
+	var r: Vec3d = _ratios(m)
+	var s: float = r.x * r.x + r.y * r.y + r.z * r.z
+	return minf(m * sqrt(s), _max_float())
+
+
+# Décision du chemin rapide pour 2^1023 < m < F : 1 = overflow sûr, 0 = valide sûr, 2 = indécidable.
+# d = s_f - fl(fl(F/m)²) ; marge 2^-46 >= borne d'erreur (|s_f - s| <= 12u, |t - ρ²| <= 2^-49).
+# La marge ne change pas le résultat : une marge plus grande ne fait que déclencher davantage de repli.
+func _fast_decision(m: float) -> int:
+	var rho: float = _max_float() / m
+	var r: Vec3d = _ratios(m)
+	var s_f: float = r.x * r.x + r.y * r.y + r.z * r.z
+	var d: float = s_f - rho * rho
+	var margin: float = pow(2.0, -46.0)
+	if d > margin:
+		return 1
+	if d < -margin:
+		return 0
+	return 2
+
+
+# Classification exacte : true si x² + y² + z² > F² (arithmétique entière, aucun arrondi).
+static func _exact_exceeds_max_squared(px: float, py: float, pz: float) -> bool:
+	var total: Array[int] = _bn_from_int(0)
+	for c in [px, py, pz]:
+		var parts: Array = _decompose(absf(c))
+		total = _bn_add(total, _bn_square_shifted(parts[0], parts[1]))
+	return _bn_cmp(total, _bn_square_shifted(_F_MANT, _F_EXP)) > 0
+
+
+# x >= 0 fini = mant · 2^e exactement (bits IEEE 754). Subnormales : e = -1074.
+static func _decompose(x: float) -> Array:
+	var buf: PackedByteArray = PackedByteArray()
+	buf.resize(8)
+	buf.encode_double(0, x)
+	var bits: int = buf.decode_u64(0)
+	var biased: int = (bits >> 52) & 0x7FF
+	var frac: int = bits & ((1 << 52) - 1)
+	if biased == 0:
+		return [frac, -1074]
+	return [frac | (1 << 52), biased - 1075]
+
+
+# (mant · 2^e)² · 2^_EXP_OFFSET, exact.
+static func _bn_square_shifted(mant: int, e: int) -> Array[int]:
+	var b: Array[int] = _bn_from_int(mant)
+	return _bn_shl(_bn_mul(b, b), 2 * e + _EXP_OFFSET)
+
+
+# Entier non négatif en limbes de 24 bits (petit-boutiste).
+static func _bn_from_int(v: int) -> Array[int]:
+	var r: Array[int] = []
+	var w: int = v
+	while w > 0:
+		r.append(w & _LIMB_MASK)
+		w = w >> _LIMB_BITS
+	if r.is_empty():
+		r.append(0)
+	return r
+
+
+static func _bn_mul(a: Array[int], b: Array[int]) -> Array[int]:
+	var acc: Array[int] = []
+	acc.resize(a.size() + b.size())
+	for k in range(acc.size()):
+		acc[k] = 0
+	for i in range(a.size()):
+		for j in range(b.size()):
+			acc[i + j] += a[i] * b[j]
+	for k in range(acc.size() - 1):
+		acc[k + 1] += acc[k] >> _LIMB_BITS
+		acc[k] = acc[k] & _LIMB_MASK
+	return acc
+
+
+static func _bn_shl(a: Array[int], bits: int) -> Array[int]:
+	var q: int = bits / _LIMB_BITS
+	var r: int = bits % _LIMB_BITS
+	var out: Array[int] = []
+	for _i in range(q):
+		out.append(0)
+	var carry: int = 0
+	for limb in a:
+		var v: int = (limb << r) + carry
+		out.append(v & _LIMB_MASK)
+		carry = v >> _LIMB_BITS
+	while carry > 0:
+		out.append(carry & _LIMB_MASK)
+		carry = carry >> _LIMB_BITS
+	return out
+
+
+static func _bn_add(a: Array[int], b: Array[int]) -> Array[int]:
+	var n: int = maxi(a.size(), b.size())
+	var out: Array[int] = []
+	var carry: int = 0
+	for k in range(n):
+		var v: int = carry
+		if k < a.size():
+			v += a[k]
+		if k < b.size():
+			v += b[k]
+		out.append(v & _LIMB_MASK)
+		carry = v >> _LIMB_BITS
+	if carry > 0:
+		out.append(carry)
+	return out
+
+
+# Retourne -1, 0 ou 1 selon a < b, a = b, a > b.
+static func _bn_cmp(a: Array[int], b: Array[int]) -> int:
+	var na: int = a.size()
+	while na > 1 and a[na - 1] == 0:
+		na -= 1
+	var nb: int = b.size()
+	while nb > 1 and b[nb - 1] == 0:
+		nb -= 1
+	if na != nb:
+		return 1 if na > nb else -1
+	for k in range(na - 1, -1, -1):
+		if a[k] != b[k]:
+			return 1 if a[k] > b[k] else -1
+	return 0

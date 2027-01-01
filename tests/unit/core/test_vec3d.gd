@@ -9,7 +9,7 @@ extends RefCounted
 
 const SOURCE_PATH: String = "res://src/core/vec3d.gd"
 
-const EXPECTED_ASSERTIONS: int = 183
+const EXPECTED_ASSERTIONS: int = 219
 
 
 func expected_assertions() -> int:
@@ -47,6 +47,19 @@ func _check_error(t: TestHarness, r: OpResult, category: int, label: String) -> 
 	t.ok(r.is_error(), label + " : statut ERROR")
 	t.eq(r.get_error_category(), category, label + " : catégorie")
 	t.ok(r.get_value() == null, label + " : aucune valeur exploitable")
+
+
+# Norme valide : statut OK, valeur finie, m <= valeur <= F, valeur > 0 (pas de correction d'arrondi exigée).
+func _check_vec_norm_bounds(t: TestHarness, v: Vec3d, f_max: float, m_min: float, label: String) -> void:
+	var r: OpResult = v.norm()
+	t.eq(r.get_status(), OpResult.OpStatus.OK, label + " : statut OK")
+	var val: float = NAN
+	if r.get_value() != null:
+		val = r.get_value()
+	t.ok(is_finite(val), label + " : valeur finie")
+	t.ok(val >= m_min, label + " : valeur >= m")
+	t.ok(val <= f_max, label + " : valeur <= F")
+	t.ok(val > 0.0, label + " : valeur > 0")
 
 
 # --- Construction ------------------------------------------------------------
@@ -131,19 +144,31 @@ func _test_norm(t: TestHarness) -> void:
 	# Frontière float64 max : F = (2 - 2^-52) · 2^1023 est exact.
 	var f_max: float = (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
 	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).norm(), f_max, "norm : float64 max seul")
-	# Excès inférieur à 1/2 ulp : le résultat exact s'arrondit à max.
-	_check_float(t, Vec3d.new(f_max, pow(2.0, -1074.0), 0.0).norm(), f_max,
-		"norm : max + subnormale (arrondi exact = max)")
-	_check_float(t, Vec3d.new(f_max, pow(2.0, -27.0) * f_max, 0.0).norm(), f_max,
-		"norm : max + 2^-27·max (arrondi exact = max)")
-	# Excès supérieur à 1/2 ulp : débordement réel.
+	# Contrat A : ||v|| > F est un overflow, même si l'arrondi donnerait F.
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -1074.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + subnormale, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -27.0) * f_max, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + 2^-27·max, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -26.0) * f_max, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + 2^-26·max, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, 0.0, pow(2.0, -1074.0)).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + subnormale en z, overflow")
 	_check_error(t, Vec3d.new(f_max, f_max, 0.0).norm(),
 		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + max, débordement réel")
-	# LIMITE CONNUE DE FRONTIÈRE : l'arrondi exact de max·√(1 + 2^-52) dépasse max
-	# d'environ 1 ulp (débordement exact), mais sqrt(1 + 2^-52) s'arrondit à 1 et le
-	# calcul retourne max. Comportement observé, non garanti par arrondi correct.
-	_check_float(t, Vec3d.new(f_max, pow(2.0, -26.0) * f_max, 0.0).norm(), f_max,
-		"norm : limite connue de frontière (retourne max ; arrondi exact débordant)")
+	# B0 : au plus une composante non nulle, norme exacte = m.
+	var f_below: float = f_max - pow(2.0, 971.0)
+	_check_float(t, Vec3d.new(f_below, 0.0, 0.0).norm(), f_below, "norm B0 : max - ulp seul")
+	_check_float(t, Vec3d.new(pow(2.0, -1074.0), 0.0, 0.0).norm(), pow(2.0, -1074.0), "norm B0 : subnormale seule")
+	# B3 en repli exact : max - ulp avec composante secondaire sous la frontière (valide) ou au-dessus (overflow).
+	_check_vec_norm_bounds(t, Vec3d.new(f_below, pow(2.0, 997.0), 0.0), f_max, f_below, "norm B3 : max-ulp, 2^997 (valide exact)")
+	_check_error(t, Vec3d.new(f_below, pow(2.0, 998.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm B3 : max-ulp, 2^998 (overflow exact)")
+	_check_error(t, Vec3d.new(f_below, pow(2.0, 999.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm B3 : max-ulp, 2^999 (overflow exact)")
+	_check_vec_norm_bounds(t, Vec3d.new(f_below, pow(2.0, -1074.0), 0.0), f_max, f_below, "norm B3 : max-ulp, subnormale (valide)")
+	# B1 : amplitudes très différentes, valeur >= m, finie, > 0.
+	_check_vec_norm_bounds(t, Vec3d.new(1.0e-300, 1.0e300, 1.0e-5), f_max, 1.0e300, "norm B1 : amplitudes très différentes")
+	_check_vec_norm_bounds(t, Vec3d.new(pow(2.0, -1074.0), pow(2.0, -1074.0), pow(2.0, -1074.0)), f_max, pow(2.0, -1074.0), "norm B1 : trois subnormales proches de zéro")
 
 
 # --- Distance ----------------------------------------------------------------
@@ -173,7 +198,7 @@ func _test_distance(t: TestHarness) -> void:
 	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), f_max,
 		"distance : float64 max exacte")
 	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-pow(2.0, -1074.0), 0.0, 0.0)), f_max,
-		"distance : différence max + subnormale, arrondi = max")
+		"distance : différence max + subnormale, soustraction arrondie à max (limite connue, distance_to hors périmètre)")
 	# Différence qui déborde à partir d'opérandes finis : distance non représentable.
 	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-f_max, 0.0, 0.0)),
 		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence max - (-max) débordante")
