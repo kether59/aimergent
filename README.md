@@ -15,7 +15,7 @@ Le projet est en **milestone M1** (en cours). État réel du dépôt :
 | Implémentation 01 : `OpResult`, `Substance`, `SubstanceRegistry` | Réalisée |
 | Implémentation 02 : `MetabolicReaction`, `ReactionValidator` | Réalisée |
 | Implémentation 03 : `Cell`, `AquaticEnvironment`, `EnvironmentGrid` | Réalisée, **non validée** formellement |
-| Implémentation 04 | **Non commencée.** `read_stock` n'est plus bloqué par le seuil (τ = 0, ADR-0002) ; `commit_reactions` reste bloqué par les tolérances d'arrondi et l'absence d'allocateur. |
+| Implémentation 04 | **Non commencée.** `read_stock` n'est plus bloqué par le seuil (τ = 0, ADR-0002) ; `commit_reactions` : contrat synchronisé (CR-01 à CR-17, 2027-01-01), non implémenté ; dépend de `compute_productions`, non implémenté. |
 | Scène principale et démarrage complet du projet | **Non réalisés** : aucune scène n'existe encore |
 
 Les tests unitaires couvrent les classes de production. Dernière exécution documentée (Implémentation 03) : 348 assertions, 0 échec. Ces résultats n'ont pas été relancés lors de la mission documentaire la plus récente.

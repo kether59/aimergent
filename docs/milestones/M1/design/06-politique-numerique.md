@@ -50,7 +50,7 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 | Point ouvert | Portée | Bloque |
 |--------------|--------|--------|
 | Dépassement d'arrondi de `C_total ≤ Q` | **Résolu sans tolérance** (recalage déterministe borné, 01 §9.3, décision M-B.2) | `ResourceAllocator` |
-| Tolérance d'arrondi de `stock_final ≥ 0` | Non fixée (`M1_In_Progress.md`, point 1 de la section 5) | `commit_reactions` |
+| Tolérance d'arrondi de `stock_final ≥ 0` | **Sans objet : aucune tolérance** (comparaison `C ≤ Q` exacte, calcul `(Q − C) + P`, aucun clamp ; 03 §2.C, CR-06 et CR-16, 2027-01-01) | `commit_reactions` |
 | Tolérances par domaine (UQS, UE, distances) | Exigées par 01 §9.3 ; aucune valeur. Chaque domaine doit définir les siennes | Les fonctions du domaine concerné |
 | **ε_dir**, tolérance de normalité des directions | Valeur non fixée ; traitée séparément, dans le domaine des directions (01 §10.2) | Directions Cas A hors tolérance (04 §5.3.C). **Ne bloque pas `read_stock`** |
 | Comparaison des quantités proches de zéro (`D_s ≈ 0`) | Résolu : `D_s == 0` est une égalité exacte ; toute demande positive est exploitable (01 §9.3, M-B.2) | `ResourceAllocator` (présent, M-B) |
@@ -64,8 +64,8 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 ## 4. Ce qui bloque `EnvironmentGrid.read_stock` et `commit_reactions`
 
 - **`read_stock`** est, selon 03 §2.C, l'**unique** implémentation de la politique de tolérance. Il **n'est plus bloqué par un seuil non fixé** : τ = 0 (décision τ-01) détermine entièrement son comportement pour les stocks. Il est implémenté (M-A). **ε_dir n'en fait pas partie.**
-- **`commit_reactions`** reste bloqué par la règle de `stock_final ≥ 0` (non fixée ; `C_total ≤ Q` est désormais garanti par le recalage), et par `MetabolismEngine.build_requests` et `total_energy_gain`, non implémentés (03 §2.D). `ResourceAllocator` est présent (M-B).
-- L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que le point 1 de la section 5 du suivi n'est pas tranché.
+- **`commit_reactions`** : la règle de `stock_final ≥ 0` ne bloque plus ; elle est garantie sans tolérance par `C ≤ Q` exact et `(Q − C) + P` (03 §2.C, 2027-01-01). Restent à implémenter `compute_productions` (contrat amont, 03 §2.D) et `commit_reactions`. `ResourceAllocator` est présent (M-B).
+- L'**Implémentation 04** (moteur de cycle) dépend de ces deux fonctions. Elle est donc bloquée tant que `compute_productions` et `commit_reactions` ne sont pas implémentés (contrat de `commit_reactions` : 03 §2.C, CR-01 à CR-17).
 
 ---
 
@@ -73,7 +73,7 @@ Ces points ne sont **pas** décidés. Ils ne doivent pas être lus comme des val
 
 - **A. Zéro de l'allocation** : **résolu (M-B.2, correction finale).** 01 §9.3 précise désormais que `D_s == 0` est une égalité exacte, sans tolérance, et que toute demande positive est exploitable, même très petite (décision τ = 0, 05 §6.3).
 - **B. Comparaison exacte des soldes nets** : la comparaison à `0.0` dans `ReactionValidator` est un choix d'implémentation. Elle n'est pas une règle de la politique, qui exige une tolérance propre au domaine UQS. À confirmer lors de la définition de cette tolérance.
-- **C. Dépassement d'arrondi** : pour `C_total ≤ Q`, tranché (recalage déterministe borné, 01 §9.3, aucune tolérance). Pour `stock_final ≥ 0`, toujours non tranché (03 §10.1).
+- **C. Dépassement d'arrondi** : pour `C_total ≤ Q`, tranché (recalage déterministe borné, 01 §9.3, aucune tolérance). Pour `stock_final ≥ 0`, aucune tolérance n'est retenue (CR-06, CR-16 ; 03 §2.C) : la vérification est exacte et sans clamp.
 
 ---
 

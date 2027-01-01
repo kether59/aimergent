@@ -4,6 +4,7 @@
 **Auteur** : OpenCode
 **Statut** : HARMONISÉ — revue finale M1 (2026-12-28) : décisions humaines A à D intégrées. La validation finale appartient à l'utilisateur.
 **Statut de validation (2026-12-30)** : synchronisation documentaire float64 effectuée ; relecture intégrale effectuée ; validation humaine en attente ; implémentation du contrat numérique non réalisée.
+**Synchronisation `commit_reactions` (2027-01-01)** : contrat CR-01 à CR-17 intégré (§2.C, contrat amont de `compute_productions` en §2.D) à partir des arbitrages explicites de l'utilisateur. Ni `commit_reactions` ni `compute_productions` ne sont implémentés. Validation humaine de ce contrat non accordée ; points restant ouverts : §10, points 18 et 19.
 **Références impératives** : `01-organisme-unicellulaire.md` (V2.5.2, validé), `05-sources-substances-environnement.md` (V2.6.0, validé). En cas de contradiction, 01 et 05 prévalent. Les structures de données sont définies dans `02-modele-donnees-et-persistance.md` (§3.6 à §3.9, §5.5, §8).
 
 ---
@@ -87,14 +88,57 @@ Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures
 | Élément | Description |
 |---|---|
 | **Responsabilité** | Localiser les positions, lire les stocks par la politique de tolérance, et être le **seul** composant qui écrit `Cell.substances`. |
-| **Données reçues** | `grid: AquaticEnvironment` (géométrie ; nommée ainsi car `Environment` est une classe native de Godot 4), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell`, `produced_by_cell`, `renewal_rates`. |
+| **Données reçues** | `grid: AquaticEnvironment` (géométrie ; nommée ainsi car `Environment` est une classe native de Godot 4), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell` et `produced_by_cell` (dictionnaires **déjà agrégés** par cellule et substance, CR-02 à CR-05), `renewal_rates`. |
 | **Données retournées** | `OpResult` : `int` (`cell_for_position`), `StockReading` (`read_stock`), `OK_EMPTY` (écritures réussies). |
 | **Dépendances autorisées** | `AquaticEnvironment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration et restauration, 02 §6.1 et §8.2). |
 | **Dépendances interdites** | Conserver les produits comme disponibles dans le même cycle ; calculer des allocations ; appliquer un seuil propre. |
 | **Opérations** | Toutes statiques (aucun état interne) : `cell_for_position`, `read_stock`, `commit_reactions`, `apply_renewal`, `verify_invariants` (§6). |
 | **Effets de bord** | `commit_reactions` et `apply_renewal` ne modifient que les cellules de `next` ; calcul complet des nouvelles valeurs, validation, puis écriture. En cas d'erreur, aucune cellule n'est modifiée. |
-| **Erreurs possibles** | `INVALID_VALUE` (position non finie ; quantité ou taux négatif, NaN, ±∞) ; `INVALID_CELL` ; `NUMERIC_OVERFLOW` ; `INVARIANT_VIOLATION` (stock final négatif ou non fini ; jamais de clamp). |
+| **Erreurs possibles** | `INVALID_VALUE` (position non finie ; argument de `read_stock` négatif, NaN ou ±∞ ; taux de renouvellement négatif, NaN ou ±∞ dans `apply_renewal`) ; `INVALID_CELL` ; `INVALID_TYPE` (clé ou valeur de mauvais type dans `apply_renewal`) ; `NUMERIC_OVERFLOW` (résultat final de `commit_reactions` ou débordement de `apply_renewal` non fini, CR-14) ; `INVARIANT_VIOLATION` (stock initial invalide ; consommation, production, consommation supérieure au stock, valeur non finie dans les dictionnaires de `commit_reactions`, CR-11, CR-12, CR-15 ; stock final négatif). Jamais de clamp (CR-16). |
 | **Invariants garantis** | Stock comptable fini et ≥ 0 ; absence de clé = 0 UQS ; `StockReading` : `stock_real = exploitable + neutralized`, `0 ≤ exploitable ≤ stock_real`. |
+
+#### Contrat de `commit_reactions` (CR-01 à CR-17, synchronisé 2027-01-01)
+
+Orientation A (CR-01) : agrégation par cellule et substance, vérification stricte, puis une seule soustraction par couple, calcul complet avant écriture, application atomique.
+
+**Entrées (CR-02, CR-03, CR-04, CR-05).** `cells` (état `next`, avant renouvellement) ; `consumed_by_cell` (`cell_id → substance_id → C_total`, produit par `ResourceAllocator`) ; `produced_by_cell` (`cell_id → substance_id → P_total`, produit par `MetabolismEngine.compute_productions`). Les deux dictionnaires sont déjà agrégés. `commit_reactions` ne reçoit ni allocations individuelles, ni réactions, ni coefficients ; elle ne recalcule aucun flux et **ne réagrège rien** (CR-05). Toute somme de consommations ou de productions en amont est faite une seule fois, dans l'ordre canonique.
+
+**Préconditions.**
+- Aucune cellule nulle dans `cells` ; aucun `cell_id` de `consumed_by_cell` ou `produced_by_cell` hors de `cells`.
+- Clés de substance entières ≥ 1 ; valeurs flottantes finies et ≥ 0 (une valeur négative ou non finie est une violation d'invariant, CR-12 et CR-15).
+- Stock initial de chaque cellule touchée fini et ≥ 0 (`stock_real`, τ = 0).
+
+**Calcul (CR-07, CR-08, CR-09, CR-06).**
+- Parcourir l'**union** des clés de `consumed_by_cell` et `produced_by_cell` ; une quantité absente vaut `0`.
+- Pour chaque couple `(c, s)` : `C = consumed(c,s)` ; `P = produced(c,s)` ; `Q = stock_real(c,s)`.
+- Vérifier `C ≤ Q` en comparaison exacte float64 : l'égalité est acceptée ; un dépassement, même d'un ULP, est refusé (CR-11). Aucun epsilon.
+- Calculer `Q_final = (Q − C) + P`, dans cet ordre exact. Contrôler la finitude de `Q − C` et de `Q_final` ; un résultat non fini donne `NUMERIC_OVERFLOW` (CR-14).
+- Un produit `P` ne peut pas financer une consommation du même cycle : la vérification porte sur `Q` initial, pas sur `Q + P`. Une substance consommée et produite dans le même cycle est donc traitée par une seule clé, une seule mise à jour.
+- Contrôle défensif : `Q_final < 0` est une violation d'invariant (`INVARIANT_VIOLATION`). Il ne doit pas survenir si `C ≤ Q` et `P ≥ 0` (dérivation : l'arrondi IEEE 754 au plus proche est monotone, donc `fl(Q − C) ≥ 0` dès que `Q ≥ C`, et l'ajout de `P ≥ 0` ne peut pas la rendre négative). Cette dérivation doit être vérifiée par les tests (04 §5.3.G).
+- Aucun clamp, aucune tolérance, aucune correction silencieuse (CR-16).
+
+**Application (CR-10).**
+1. Validation complète de toutes les entrées et de toutes les cellules touchées.
+2. Préparation de toutes les valeurs finales dans des dictionnaires temporaires.
+3. Écriture de toutes les cellules touchées, une seule fois, uniquement si les étapes 1 et 2 ont réussi.
+Le modèle est celui de `apply_renewal`. Aucune primitive d'écriture unitaire n'est introduite. En cas d'erreur, aucune cellule n'est modifiée.
+
+**Résultat (CR-17).**
+- `OK_EMPTY` : aucune valeur de stock n'est effectivement modifiée (valeur finale égale à la valeur initiale ; une clé absente traitée comme `0`, et ne devenant pas présente à `0`).
+- `OK` : au moins une valeur de stock est effectivement modifiée.
+- **Point ouvert (§10, point 18)** : `OpResult.ok()` refuse une valeur nulle, et `commit_reactions` n'a pas de valeur naturelle à retourner. La valeur transportée par `OK` n'est pas définie ; ce point n'est pas tranché ici.
+
+**Erreurs (§2.C, ligne « Erreurs possibles »).**
+| Cas | Catégorie |
+|---|---|
+| Consommation supérieure au stock (`C > Q`) | `INVARIANT_VIOLATION` (CR-11) |
+| Consommation ou production négative dans un dictionnaire interne | `INVARIANT_VIOLATION` (CR-12) |
+| Valeur non finie dans un dictionnaire interne | `INVARIANT_VIOLATION` (CR-15) |
+| Stock initial invalide (négatif, NaN, ±∞) | `INVARIANT_VIOLATION` (05 §5 ; précédent de `apply_renewal`) |
+| Débordement de `(Q − C) + P` ou de tout intermédiaire | `NUMERIC_OVERFLOW` (CR-14) |
+| Cellule nulle ou `cell_id` hors plage | `INVALID_CELL` |
+| Clé ou valeur de type incorrect | `INVALID_TYPE` |
+| Réaction inconnue | Non détectée ici : `INVALID_CONFIG`, détectée en amont par `compute_productions` ou `total_energy_gain` (CR-13) |
 
 **Cellule de début de cycle.** `cell_for_position` est calculé à partir de la position **avant** le déplacement du cycle (01 §9.1, §11.1 étape 2 ; T-11).
 
@@ -118,7 +162,7 @@ Propriétés garanties :
 2. **Collections imbriquées (contrainte Godot 4.8)** : Godot 4.8 refuse `Dictionary[int, Dictionary[int, float]]` (erreur de parse « Nested typed collections are not supported »). Le conteneur externe reste typé ; le dictionnaire interne est `Dictionary` non typé, et chaque clé et valeur est vérifiée à l'exécution (`int` ≥ 1, `float` fini ≥ 0). Le pseudo-code de §4 et les signatures de §6 suivent cette règle.
 3. **`validate_geometry`** : fonction ajoutée pour porter les contrôles de géométrie de 01 §9.1 (T-18) ; elle est appelée par `cell_for_position`.
 4. **Débordements (état historique de l'implémentation float32, non migrée)** : `dims × cell_size` et `grid_origin + dims × cell_size` sont calculés en float64 par composante. Le contrat cible (01 §9.0) est float64 partout, sans conversion vers `Vector3` ; cette précaution devient alors sans objet.
-5. **Statut** : `read_stock` est implémenté (M-A, `origin/main`) et n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` reste bloqué par la règle de `stock_final ≥ 0` (non fixée, §10, point 1 ; `C_total ≤ Q` est garanti par le recalage de §2.E, décision M-B.2) et par l'allocation.
+5. **Statut** : `read_stock` est implémenté (M-A, `origin/main`) et n'est plus bloqué par un seuil non fixé (τ = 0, décision τ-01). `commit_reactions` : contrat synchronisé (CR-01 à CR-17, ci-dessus), non implémenté. Le blocage par une tolérance sur `stock_final ≥ 0` n'existe plus : la comparaison est exacte et aucun clamp n'est appliqué (CR-06, CR-16). `C_total ≤ Q` est garanti par le recalage de §2.E (décision M-B.2). L'allocation (`ResourceAllocator`) est implémentée ; `compute_productions` ne l'est pas et bloque l'implémentation de `commit_reactions` de bout en bout.
 6. **Règle d'origine (arbitrage A3)** : `grid_origin == world_min`, égalité stricte des trois composantes en float64, sans tolérance. 01 §9.1 et 02 §4 sont alignés sur cette convention. La relation `grid_origin ≤ world_min` n'est plus admise.
 7. **Cellule nulle et stocks invalides (correction A et mission finale #03)** : `apply_renewal` refuse toute cellule nulle ciblée par `renewal_rates` avec `INVALID_CELL`, avant toute écriture. Un stock existant négatif, NaN ou infini est refusé avec `INVARIANT_VIOLATION` et n'est ni additionné ni réécrit. Un identifiant ou un taux de mauvais type donne `INVALID_TYPE`. Aucune cellule n'est modifiée en cas d'erreur.
 8. **Couverture (état historique de l'implémentation float32)** : le code actuel compare la couverture en float64 à la composante float32 stockée de `world_max`. Ce comportement est l'état actuel du code non encore migré. Le contrat cible est la comparaison stricte des valeurs float64 représentées, sans tolérance (01 §9.0, D4) ; le point 15 du suivi est tranché pour le contrat cible par D4.
@@ -165,6 +209,14 @@ Ces trois cas ne sont plus ouverts. Une allocation interne incohérente n'est ja
 
 Les fonctions vérifient, avant tout calcul, les invariants dont elles dépendent (D9). Aucune donnée n'est saturée ni convertie en valeur de remplacement.
 
+**Contrat amont de `compute_productions` (CR-04, CR-13, CR-14).** Non implémenté : ce contrat fixe ce que `commit_reactions` reçoit.
+- Entrées : `result: AllocationResult` (allocations déjà triées par `(cell_id, organism_id, reaction_id)`), `reactions_by_id`.
+- Parcours des allocations dans l'ordre canonique `(cell_id, organism_id, reaction_id)`, puis des produits de chaque réaction dans l'ordre de sa liste `products`. Aucune itération sur l'ordre d'insertion d'un dictionnaire.
+- Pour chaque allocation : réaction introuvable dans `reactions_by_id` → `INVALID_CONFIG` ; `reaction_id` incohérent avec une réaction explicitement fournie → `INVALID_REQUEST` ; `xi_effective` négatif ou non fini → `INVARIANT_VIOLATION` (D9).
+- Pour chaque produit `[s, b]` : `p = xi_effective × b`, finitude contrôlée ; puis `P(c,s) += p`, finitude contrôlée après chaque addition. Débordement → `NUMERIC_OVERFLOW` (D6).
+- Sortie : `cell_id → substance_id → P_total`. Une clé apparaissant dans les produits d'une allocation figure dans le résultat, y compris avec la valeur `0.0` si `xi_effective = 0`.
+- Aucune consommation n'est calculée ici : elle appartient à `ResourceAllocator`. Aucun stock n'est lu ni écrit.
+
 ### E. ResourceAllocator
 
 | Élément | Description |
@@ -195,6 +247,8 @@ Les fonctions vérifient, avant tout calcul, les invariants dont elles dépenden
 - `C_total(c,s)` est une somme sur un ensemble.
 
 En arithmétique exacte, deux ordres d'entrée donnent les mêmes `xi_effective`, `C_total` et `N`. En flottant, l'addition n'est pas associative : l'ordre de sommation est donc **fixé** par un tri canonique (`cell_id`, puis `organism_id`, puis `reaction_id`) appliqué avant les sommes. Ce tri ne stabilise que les arrondis ; il ne modifie aucune répartition, car aucune comparaison d'identifiants n'intervient dans `f` ni dans `xi_effective`. Il fixe aussi l'ordre de `AllocationResult.allocations`, sans signification de priorité.
+
+**Sortie aval (CR-03, CR-05).** `result.consumed_by_cell` est transmis tel quel à `commit_reactions`. Aucune agrégation supplémentaire n'est faite en aval de l'allocateur. La répartition des rôles est la suivante : `ResourceAllocator` calcule et agrège les consommations ; `MetabolismEngine.compute_productions` calcule et agrège les productions ; `EnvironmentGrid.commit_reactions` valide les stocks et applique les résultats. Aucune de ces responsabilités n'est dupliquée (CR-05).
 
 **Ce que la méthode n'est pas.** Ce n'est pas une allocation séquentielle : toutes les demandes sont prises en compte simultanément. Aucune optimisation globale n'est réalisée (05 §6.11) : les quantités non consommées restent dans le stock.
 
@@ -421,7 +475,7 @@ func validate_all(reactions: Array[MetabolicReaction], registry: SubstanceRegist
 static func validate_geometry(env: AquaticEnvironment) -> OpResult                # OK_EMPTY si valide (T-18) ; ajout Implémentation 03
 static func cell_for_position(p: Vec3d, env: AquaticEnvironment) -> OpResult    # value : int ; géométrie validée d'abord
 static func read_stock(stock: float) -> OpResult                                  # value : StockReading (pur) ; implémentée (M-A) ; τ = 0 (décision τ-01)
-static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ
+static func commit_reactions(cells: Array[Cell], consumed_by_cell: Dictionary[int, Dictionary], produced_by_cell: Dictionary[int, Dictionary]) -> OpResult   # NON IMPLÉMENTÉ ; contrat CR-01 à CR-17 (§2.C)
 static func apply_renewal(cells: Array[Cell], renewal_rates: Dictionary[int, Dictionary]) -> OpResult   # OK_EMPTY ; atomique ; INVALID_CELL si cellule nulle, INVARIANT_VIOLATION si stock existant invalide
 static func verify_invariants(cells: Array[Cell]) -> OpResult                     # OK_EMPTY ; ne corrige jamais
 
@@ -429,7 +483,7 @@ static func verify_invariants(cells: Array[Cell]) -> OpResult                   
 func compute_xi_max(reaction: MetabolicReaction, cell: Cell) -> OpResult                              # value : float
 func build_request(organism_id: int, reaction: MetabolicReaction, cell_id: int, cells: Array[Cell]) -> OpResult   # value : ReactionRequest
 func build_requests(organisms: Array[Organism], cell_ids: Dictionary[int, int], cells: Array[Cell], reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Array[ReactionRequest]
-func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary imbriqué non typé cell_id → substance_id → float (§2.C, note 2)
+func compute_productions(result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : Dictionary imbriqué non typé cell_id → substance_id → float (§2.C, note 2) ; NON IMPLÉMENTÉ ; contrat amont §2.D
 func total_energy_gain(organism_id: int, result: AllocationResult, reactions_by_id: Dictionary[int, MetabolicReaction]) -> OpResult   # value : float
 func energy_dissipated(allocation: ReactionAllocation, reaction: MetabolicReaction) -> OpResult   # value : float
 
@@ -500,6 +554,7 @@ Vérifications faites par relecture croisée des signatures (§6), du pseudo-cod
 | 16 | Compatibilité avec 01 et 05 | Vérifié, avec réserves | §9.1 et §9.2 ; conflits pré-existants signalés (§10). |
 | 17 | Indexation des cellules unique | Vérifié | Formule identique dans 02 §5.5, 03 §1.1 (règle 7), 05 §3 ; décision D. |
 | 18 | Aucun mode dégradé après erreur | Vérifié | §1.1 règle 5, §4 ; décision B. |
+| 19 | Agrégation unique des flux (CR-03 à CR-05) | Vérifié (documentaire) | Consommations agrégées par `ResourceAllocator`, productions par `compute_productions` ; `commit_reactions` ne réagrège pas. Aucun des deux agrégats n'est implémenté côté productions. |
 
 ## 9. Exemples numériques
 
@@ -584,7 +639,7 @@ Dans chaque cas, le fichier source n'est pas modifié et aucun `SimulationState`
 
 Les points suivants ne peuvent pas être tranchés par les références. Aucun n'est présenté comme une décision.
 
-1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. `C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné (§2.E, 01 §9.3, décision M-B.2). Reste à décider : la tolérance d'arrondi acceptable pour `stock_final ≥ 0` (commit). Les autres domaines de tolérance (01 §9.3) restent à définir.
+1. **Tolérances d'arrondi (bloquant pour `commit_reactions` et ses tests).** La valeur de `τ` est fixée à `0` (décision τ-01, ADR-0002), ce qui résout la convention `s = τ` pour les stocks. `C_total ≤ Q` est résolu sans tolérance par recalage déterministe borné (§2.E, 01 §9.3, décision M-B.2). La tolérance sur `stock_final ≥ 0` n'existe pas : elle est exclue par CR-06 et CR-16 (comparaison exacte, aucun clamp). Les autres domaines de tolérance (01 §9.3, notamment les bilans matière du domaine UQS) restent à définir.
 2. **Convention `D = 0` — résolue.** Alignée sur 01 §9.3 (`f = 0`) ; 05 §6.3 est harmonisé. Sans effet sur les résultats (`ξ_alloué = 0`).
 3. **Nomenclature des réserves dans 01 (pré-existante).** `réserves_initiales` désigne la réserve de début de cycle dans 01 §6.2 et §6.5, et le paramètre de création dans 01 §15.1. Clarification recommandée dans 01.
 4. **Convention `cell_id` — résolue (décision humaine D).** `cell_id = x + grid_dims.x · (y + grid_dims.y · z)` (02 §5.5), appliquée à l'indice `(x, y, z)` de 01 §9.1 et à 05 §3.
@@ -601,6 +656,8 @@ Les points suivants ne peuvent pas être tranchés par les références. Aucun n
 15. **Nom du composant de localisation.** La section 2.C décrit le composant `EnvironmentGrid`. Le nom `CellLookupSystem`, employé dans la mission de synchronisation, ne figure dans aucun document ; il n'a pas été introduit. Un arbitrage de nommage reste possible.
 16. **Nom de la structure `Vec3d`.** Nom de travail, à confirmer à l'implémentation.
 17. **Entiers supérieurs à 2^53 (par exemple `seed`).** L'exactitude de leur relecture par le lecteur JSON de Godot n'est pas vérifiée (02 §8.3). Une borne sur les entiers reste à décider.
+18. **Valeur transportée par `OK` (`commit_reactions`, CR-17).** `OpResult.ok()` refuse une valeur nulle. Aucune valeur n'est définie pour le cas où au moins un stock est modifié ; `OK_EMPTY` reste le seul retour sans valeur. Arbitrage humain requis.
+19. **Définition de « stock effectivement modifié » (CR-17).** Proposition de lecture : valeur finale différente de la valeur initiale, comparaison exacte. À confirmer, notamment pour une clé absente dont le résultat serait `0`.
 
 ## 11. Conformité M0 / M1
 
