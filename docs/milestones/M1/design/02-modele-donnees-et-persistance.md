@@ -182,6 +182,10 @@ var reserves: float
 var reactions: Array[int] = []
 ```
 
+Statut Vec3d : **implémentée** (Implémentation Vec3d/Organism, `src/core/vec3d.gd`, float64, 2027-01-01). Les opérations produit scalaire, norme, distance, normalisation, clamp et finitude retournent un `OpResult` ; aucune tolérance ni valeur de remplacement. `AquaticEnvironment` et `EnvironmentGrid` ne sont pas encore migrés vers `Vec3d`.
+
+Statut Organism : **implémentée** (`src/data/organism.gd`, 2027-01-01). Le constructeur exige toutes les valeurs (aucun défaut biologique) et copie position, direction et réactions. Aucune validation de position ou de direction n'y est effectuée : elle relève des composants de création (ε_dir reste ouvert).
+
 ### 3.4 `class_name Cell`
 
 ```gdscript
