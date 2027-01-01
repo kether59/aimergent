@@ -89,7 +89,7 @@ Signatures : voir §6, source unique. Chaque composant renvoie à ces signatures
 |---|---|
 | **Responsabilité** | Localiser les positions, lire les stocks par la politique de tolérance, et être le **seul** composant qui écrit `Cell.substances`. |
 | **Données reçues** | `grid: AquaticEnvironment` (géométrie ; nommée ainsi car `Environment` est une classe native de Godot 4), `cells: Array[Cell]` (index = `cell_id`, 02 §5.5), `consumed_by_cell` et `produced_by_cell` (dictionnaires **déjà agrégés** par cellule et substance, CR-02 à CR-05), `renewal_rates`. |
-| **Données retournées** | `OpResult` : `int` (`cell_for_position`), `StockReading` (`read_stock`), `OK_EMPTY` (écritures réussies). |
+| **Données retournées** | `OpResult` : `int` (`cell_for_position`) ; `StockReading` (`read_stock`) ; `commit_reactions` : `OpResult.ok(n)` si au moins un couple est modifié, `OpResult.ok_empty()` sinon ; `validate_geometry`, `apply_renewal`, `verify_invariants` : `OK_EMPTY`. |
 | **Dépendances autorisées** | `AquaticEnvironment` (géométrie), `Cell`. Les identifiants de substances et de cellules sont validés **avant** le cycle (configuration et restauration, 02 §6.1 et §8.2). |
 | **Dépendances interdites** | Conserver les produits comme disponibles dans le même cycle ; calculer des allocations ; appliquer un seuil propre. |
 | **Opérations** | Toutes statiques (aucun état interne) : `cell_for_position`, `read_stock`, `commit_reactions`, `apply_renewal`, `verify_invariants` (§6). |
