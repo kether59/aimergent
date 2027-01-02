@@ -9,7 +9,7 @@ extends RefCounted
 
 const SOURCE_PATH: String = "res://src/core/vec3d.gd"
 
-const EXPECTED_ASSERTIONS: int = 219
+const EXPECTED_ASSERTIONS: int = 227
 
 
 func expected_assertions() -> int:
@@ -166,6 +166,15 @@ func _test_norm(t: TestHarness) -> void:
 	_check_error(t, Vec3d.new(f_below, pow(2.0, 999.0), 0.0).norm(),
 		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm B3 : max-ulp, 2^999 (overflow exact)")
 	_check_vec_norm_bounds(t, Vec3d.new(f_below, pow(2.0, -1074.0), 0.0), f_max, f_below, "norm B3 : max-ulp, subnormale (valide)")
+	# B3 : les trois issues de la décision rapide, vérifiées directement.
+	# Chemin rapide « overflow sûr » (décision 1) : ||v||² ≈ 2·m², très au-dessus de F².
+	t.eq(Vec3d.new(1.7e308, 1.7e308, 0.0)._fast_decision(1.7e308), 1, "norm B3 : décision rapide overflow")
+	# Chemin rapide « valide sûr » (décision 0) : ||v||² ≈ m²(1 + 3,4e-5), sous F² avec marge.
+	var v_fast_valid: Vec3d = Vec3d.new(1.7e308, 1.0e307, 0.0)
+	t.eq(v_fast_valid._fast_decision(1.7e308), 0, "norm B3 : décision rapide valide")
+	_check_vec_norm_bounds(t, v_fast_valid, f_max, 1.7e308, "norm B3 : chemin rapide valide (1.7e308, 1e307, 0)")
+	# Repli exact (décision 2) : écart à F² inférieur à la marge, arbitrage en arithmétique entière.
+	t.eq(Vec3d.new(f_below, pow(2.0, 997.0), 0.0)._fast_decision(f_below), 2, "norm B3 : décision indécidable, repli exact")
 	# B1 : amplitudes très différentes, valeur >= m, finie, > 0.
 	_check_vec_norm_bounds(t, Vec3d.new(1.0e-300, 1.0e300, 1.0e-5), f_max, 1.0e300, "norm B1 : amplitudes très différentes")
 	_check_vec_norm_bounds(t, Vec3d.new(pow(2.0, -1074.0), pow(2.0, -1074.0), pow(2.0, -1074.0)), f_max, pow(2.0, -1074.0), "norm B1 : trois subnormales proches de zéro")
