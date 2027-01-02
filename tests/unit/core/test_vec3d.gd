@@ -9,7 +9,7 @@ extends RefCounted
 
 const SOURCE_PATH: String = "res://src/core/vec3d.gd"
 
-const EXPECTED_ASSERTIONS: int = 227
+const EXPECTED_ASSERTIONS: int = 579
 
 
 func expected_assertions() -> int:
@@ -192,8 +192,9 @@ func _test_distance(t: TestHarness) -> void:
 	_check_float(t, Vec3d.new(1.0e308, 1.0e308, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)),
 		1.0e308 * sqrt(2.0), "distance : carrés naïfs débordants, distance finie")
 	# Différences grandes, distance représentable (1,5e308 ; carré naïf débordant).
+	# Différence arrondie M = 1,5e308 ; s = 1 ; valeur = nextUp(M) (>= distance exacte arrondie).
 	_check_float(t, Vec3d.new(1.0e308, 0.0, 0.0).distance_to(Vec3d.new(-5.0e307, 0.0, 0.0)),
-		1.0e308 + 5.0e307, "distance : grandes différences, distance finie")
+		Vec3d._next_up(1.0e308 + 5.0e307), "distance : grandes différences, distance finie")
 	# Distance très petite : carrés naïfs sous-débordants.
 	_check_float(t, Vec3d.new(3.0 * pow(2.0, -600.0), 4.0 * pow(2.0, -600.0), 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)),
 		5.0 * pow(2.0, -600.0), "distance : très petite amplitude")
@@ -206,13 +207,133 @@ func _test_distance(t: TestHarness) -> void:
 	var f_max: float = (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
 	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), f_max,
 		"distance : float64 max exacte")
-	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-pow(2.0, -1074.0), 0.0, 0.0)), f_max,
-		"distance : différence max + subnormale, soustraction arrondie à max (limite connue, distance_to hors périmètre)")
+	# Distance exacte F + 2^-1074 > F : la soustraction arrondie tombe sur F, mais la classification exacte déborde.
+	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-pow(2.0, -1074.0), 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : max + subnormale, débordement exact (arrondi à max)")
+	_check_error(t, Vec3d.new(-pow(2.0, -1074.0), 0.0, 0.0).distance_to(Vec3d.new(f_max, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : symétrie, débordement exact (arrondi à max)")
 	# Différence qui déborde à partir d'opérandes finis : distance non représentable.
 	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-f_max, 0.0, 0.0)),
 		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence max - (-max) débordante")
+	_test_distance_exact(t, f_max)
+	_test_distance_oracle(t, f_max)
 	_check_error(t, Vec3d.new(NAN, 0.0, 0.0).distance_to(a),
 		OpResult.ErrorCategory.INVALID_VALUE, "distance : NaN en entrée")
+
+
+# Oracle exact externe : tests/fixtures/vec3d_distance_oracle.tsv (généré par le script Python
+# voisin, arithmétique rationnelle). Deux assertions par ligne : classification ; valeur.
+const ORACLE_PATH: String = "res://tests/fixtures/vec3d_distance_oracle.tsv"
+const ORACLE_ROWS: int = 150
+
+
+func _test_distance_oracle(t: TestHarness, f_max: float) -> void:
+	var rows: int = 0
+	var lines: PackedStringArray = FileAccess.get_file_as_string(ORACLE_PATH).split("\n")
+	for line in lines:
+		if line == "" or line.begins_with("#"):
+			continue
+		var c: PackedStringArray = line.split("\t")
+		var a: Vec3d = Vec3d.new(_bits_to_float(c[0]), _bits_to_float(c[1]), _bits_to_float(c[2]))
+		var b: Vec3d = Vec3d.new(_bits_to_float(c[3]), _bits_to_float(c[4]), _bits_to_float(c[5]))
+		var expect_overflow: bool = c[6] == "1"
+		var r: OpResult = a.distance_to(b)
+		var label: String = "oracle ligne " + str(rows + 1)
+		var is_overflow: bool = r.is_error() and r.get_error_category() == OpResult.ErrorCategory.NUMERIC_OVERFLOW
+		t.eq(is_overflow, expect_overflow, label + " : classification")
+		if expect_overflow:
+			t.ok(r.get_value() == null, label + " : aucune valeur pour un débordement")
+		else:
+			var min_value: float = _bits_to_float(c[7])
+			var v: float = NAN
+			if r.get_value() != null:
+				v = r.get_value()
+			t.ok(r.get_status() == OpResult.OpStatus.OK and is_finite(v) and v > 0.0 and v <= f_max and v >= min_value,
+				label + " : valeur finie, > 0, <= F, >= max|D_i| exact")
+		rows += 1
+	t.eq(rows, ORACLE_ROWS, "oracle : nombre de lignes lues")
+
+
+# Motif binaire int64 (décimal exact) vers float64, sans parsing décimal.
+static func _bits_to_float(text: String) -> float:
+	var buf: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+	buf.encode_s64(0, text.to_int())
+	return buf.decode_double(0)
+
+
+# Distance : cas exacts (F, sous-normaux, signes, décisions) et arithmétique entière.
+# Valeurs d'oracle vérifiées indépendamment par aritmétique rationnelle (Fraction).
+func _test_distance_exact(t: TestHarness, f_max: float) -> void:
+	var p969: float = pow(2.0, 969.0)
+	var tiny: float = pow(2.0, -1074.0)
+
+	# C1 : F + 2^969 arrondi à F (lone composante). Déborde en exact.
+	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-p969, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance C1 : F + 2^969, débordement exact")
+	_check_error(t, Vec3d.new(-p969, 0.0, 0.0).distance_to(Vec3d.new(f_max, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance C1 symétrique : débordement exact")
+	# C3 : faux débordement corrigé. (F − 2^969, 2^-1074) a une norme < F ; valide, valeur = F.
+	var c3: Vec3d = Vec3d.new(f_max, tiny, 0.0)
+	var r_c3: OpResult = c3.distance_to(Vec3d.new(p969, 0.0, 0.0))
+	_check_float(t, r_c3, f_max, "distance C3 : valide, valeur F (arrondi de F − 2^969)")
+	_check_float(t, Vec3d.new(p969, 0.0, 0.0).distance_to(c3), f_max, "distance C3 symétrique : valide, valeur F")
+	# Égalité exacte à F avec signes opposés : 0,5F − (−0,5F) = F exactement, valide.
+	var half: float = f_max / 2.0
+	_check_float(t, Vec3d.new(half, 0.0, 0.0).distance_to(Vec3d.new(-half, 0.0, 0.0)), f_max,
+		"distance : égalité exacte à F, signes opposés")
+	# Même signe, distance exacte F/2 < 2^1023 : valeur = nextUp(F/2).
+	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(half, 0.0, 0.0)), Vec3d._next_up(half),
+		"distance : F − F/2 (même signe), valeur nextUp")
+
+	# nextUp : la différence exacte 1 + 2^-52 + 2^-60 dépasse M = 1 + 2^-52 ; valeur = nextUp(M) >= exact.
+	var one_ulp: float = 1.0 + pow(2.0, -52.0)
+	_check_float(t, Vec3d.new(one_ulp, 0.0, 0.0).distance_to(Vec3d.new(-pow(2.0, -60.0), 0.0, 0.0)),
+		Vec3d._next_up(one_ulp), "distance : différence exacte > M, valeur nextUp(M)")
+
+	# Sous-normaux : M = 2^-1074 ; valeur = nextUp(M) ; signes opposés : D = 2^-1073 exact.
+	_check_float(t, Vec3d.new(tiny, 0.0, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), Vec3d._next_up(tiny),
+		"distance : sous-normale seule")
+	_check_float(t, Vec3d.new(tiny, -tiny, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), Vec3d._next_up(tiny),
+		"distance : deux sous-normales de signes opposés")
+	_check_float(t, Vec3d.new(tiny, 0.0, 0.0).distance_to(Vec3d.new(-tiny, 0.0, 0.0)), Vec3d._next_up(pow(2.0, -1073.0)),
+		"distance : sous-normales, signes opposés, D = 2^-1073")
+	_check_float(t, Vec3d.new(0.0, 0.0, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), 0.0,
+		"distance : nulle, valeur exacte 0")
+
+	# Décisions : les trois issues du chemin rapide et la décision indécidable.
+	t.eq(Vec3d._distance_fast_decision(1.7e308, 1.7e308, 0.0, 1.7e308), 1, "distance décision : overflow sûr")
+	t.eq(Vec3d._distance_fast_decision(1.7e308, 1.0e307, 0.0, 1.7e308), 0, "distance décision : valide sûr")
+	t.eq(Vec3d._distance_fast_decision(f_max, 0.0, 0.0, f_max), 2, "distance décision : repli exact (C1)")
+	t.eq(Vec3d._distance_fast_decision(f_max, tiny, 0.0, f_max), 2, "distance décision : repli exact (C3)")
+	# Chemin rapide valide : valeur finie dans [m, F].
+	var r_fast: OpResult = Vec3d.new(1.7e308, 1.0e307, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0))
+	t.eq(r_fast.get_status(), OpResult.OpStatus.OK, "distance chemin rapide valide : statut OK")
+	var v_fast: float = r_fast.get_value()
+	t.ok(is_finite(v_fast) and v_fast >= 1.7e308 and v_fast <= f_max, "distance chemin rapide valide : finie, dans [m, F]")
+
+	# Repli exact : classification de Σ(a_i − b_i)² > F².
+	t.ok(Vec3d._exact_distance_exceeds_max(f_max, 0.0, 0.0, -p969, 0.0, 0.0), "repli exact : C1 déborde")
+	t.ok(not Vec3d._exact_distance_exceeds_max(f_max, tiny, 0.0, p969, 0.0, 0.0), "repli exact : C3 valide")
+	t.ok(not Vec3d._exact_distance_exceeds_max(f_max, 0.0, 0.0, 0.0, 0.0, 0.0), "repli exact : F exact valide")
+	t.ok(Vec3d._exact_distance_exceeds_max(f_max, f_max, 0.0, 0.0, 0.0, 0.0), "repli exact : F·√2 déborde")
+
+	# Arithmétique entière : |a − b|·2^1074 pour les quatre combinaisons de signes.
+	var two_units: Array[int] = Vec3d._bn_shl([2], 1074)
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_scaled_abs_difference(1.0, 3.0), two_units), 0, "bn : |1 − 3| même signe, soustraction")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_scaled_abs_difference(3.0, 1.0), two_units), 0, "bn : |3 − 1| soustraction inverse")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_scaled_abs_difference(1.0, -1.0), two_units), 0, "bn : |1 − (−1)| signes opposés, addition")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_scaled_abs_difference(-1.0, -3.0), two_units), 0, "bn : |−1 − (−3)| soustraction")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_scaled_abs_difference(2.0, 2.0), [0]), 0, "bn : a = b, différence nulle")
+
+	# _bn_sub : résultat exact, emprunts sur plusieurs limbes, égalité, normalisation.
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_sub([7], [3]), [4]), 0, "bn_sub : 7 − 3 = 4")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_sub([0, 1], [1]), [16777215]), 0, "bn_sub : emprunt sur un limbe (2^24 − 1)")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_sub([0, 0, 1], [1]), [16777215, 16777215]), 0, "bn_sub : emprunt sur deux limbes (2^48 − 1)")
+	t.eq(Vec3d._bn_cmp(Vec3d._bn_sub([0, 0, 1], [0, 1]), [0, 16777215]), 0, "bn_sub : emprunt en chaîne (2^48 − 2^24)")
+	t.eq(Vec3d._bn_sub([5, 3], [5, 3]).size(), 1, "bn_sub : égalité, résultat normalisé")
+	t.eq(Vec3d._bn_sub([5, 3], [5, 3])[0], 0, "bn_sub : égalité, valeur nulle")
+	t.eq(Vec3d._bn_sub([7, 0, 0], [3]).size(), 1, "bn_sub : limbes de tête nuls retirés")
+	t.eq(Vec3d._bn_sub([7, 0, 0], [3])[0], 4, "bn_sub : normalisation, valeur 4")
 
 
 # --- Normalisation -----------------------------------------------------------

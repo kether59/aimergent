@@ -22,9 +22,8 @@
 #     Hypothèse : IEEE 754 binary64, arrondi au plus proche, sans FMA supposée.
 #   - Normalisation : r = v/m, unitaire = r/√s, sans calcul de la norme réelle.
 #   - Pas de garantie d'arrondi correct de la norme ni de la normalisation.
-#   - Distance : différences directes. Une différence qui déborde implique une
-#     distance supérieure à float64 max (elle lui est au moins égale en valeur
-#     absolue) : NUMERIC_OVERFLOW est alors le résultat réel.
+#   - Distance : classification exacte de Σ(a_i − b_i)² > F² (chemin flottant à
+#     marge 2^-46 puis repli entier). Valeur : max(m·√s, nextUp(m)) ≥ max|D_i|.
 #   - dot() reste un produit scalaire naïf : un produit ou une somme partielle
 #     qui déborde est refusé même si la somme finale serait représentable.
 #   - Les bornes de clamp doivent satisfaire lo <= hi composante par composante ;
@@ -97,8 +96,11 @@ func norm() -> OpResult:
 	return OpResult.ok(_scaled_norm(m))
 
 
-## Distance euclidienne entre self et other. Échec si une différence de composante
-## déborde (distance non représentable) ou si la norme réelle ne l'est pas.
+## Distance euclidienne, contrat exact : NUMERIC_OVERFLOW si et seulement si la distance
+## mathématique exacte dépasse F. Sinon la valeur est finie, <= F, > 0 si la distance
+## exacte est non nulle, et >= la plus grande |différence exacte| (voir _distance_value).
+## Les différences sont classées exactement, y compris quand leur soustraction arrondie
+## tombe sur F (voir _distance_fast_decision et _exact_distance_exceeds_max).
 func distance_to(other: Vec3d) -> OpResult:
 	var operand_error: OpResult = _check_finite_pair(other, "distance")
 	if operand_error != null:
@@ -108,7 +110,87 @@ func distance_to(other: Vec3d) -> OpResult:
 	var dz: float = z - other.z
 	if not (is_finite(dx) and is_finite(dy) and is_finite(dz)):
 		return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence de composante débordante")
-	return Vec3d.new(dx, dy, dz).norm()
+	var m: float = maxf(maxf(absf(dx), absf(dy)), absf(dz))
+	if m == 0.0:
+		return OpResult.ok(0.0)
+	if m > pow(2.0, 1023.0):
+		var decision: int = _distance_fast_decision(dx, dy, dz, m)
+		if decision == 1:
+			return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : distance > float64 max (chemin rapide)")
+		if decision == 2 and _exact_distance_exceeds_max(x, y, z, other.x, other.y, other.z):
+			return OpResult.error(OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : distance > float64 max (repli exact)")
+	return OpResult.ok(_distance_value(dx, dy, dz, m))
+
+
+# Valeur d'une distance valide, m = max |dx_i| > 0. Pour m < F : max(m·√s, nextUp(m)) avec
+# s = Σ(dx_i/m)² ∈ [1, 3], borné par F. nextUp(m) >= toute |différence exacte| (preuve : la
+# différence arrondie vaut au plus m + ulp(m)/2 < nextUp(m) ; les autres composantes sont < m),
+# d'où la propriété >= max|D_i| sans calcul d'erreur. Pour m = F, toute valeur valide est F.
+static func _distance_value(dx: float, dy: float, dz: float, m: float) -> float:
+	if m == _max_float():
+		return m
+	var rx: float = dx / m
+	var ry: float = dy / m
+	var rz: float = dz / m
+	var s: float = rx * rx + ry * ry + rz * rz
+	return minf(maxf(m * sqrt(s), _next_up(m)), _max_float())
+
+
+# Décision du chemin rapide de distance_to pour 2^1023 < m < F : 1 = overflow sûr,
+# 0 = valide sûr, 2 = indécidable (repli exact). Même forme que _fast_decision, mais sur les
+# différences arrondies dx_i, dont l'erreur par rapport à D_i est incluse dans le budget :
+# |s_f − s_D| <= 37u (12u·s_D, s_D <= 3,001), |t_f − ρ²| <= 13u, arrondi de d <= 4u ;
+# total <= 57u < 128u = 2^-46 (marge retenue).
+static func _distance_fast_decision(dx: float, dy: float, dz: float, m: float) -> int:
+	var rho: float = _max_float() / m
+	var rx: float = dx / m
+	var ry: float = dy / m
+	var rz: float = dz / m
+	var s_f: float = rx * rx + ry * ry + rz * rz
+	var d: float = s_f - rho * rho
+	var margin: float = pow(2.0, -46.0)
+	if d > margin:
+		return 1
+	if d < -margin:
+		return 0
+	return 2
+
+
+# Repli exact : true si Σ(a_i − b_i)² > F², en arithmétique entière.
+# Chaque différence exacte est écrite N = D·2^1074 (entier) ; N² = D²·2^2148, comparé à
+# F²·2^2148 = _bn_square_shifted(_F_MANT, _F_EXP).
+static func _exact_distance_exceeds_max(ax: float, ay: float, az: float, bx: float, by: float, bz: float) -> bool:
+	var n0: Array[int] = _bn_scaled_abs_difference(ax, bx)
+	var n1: Array[int] = _bn_scaled_abs_difference(ay, by)
+	var n2: Array[int] = _bn_scaled_abs_difference(az, bz)
+	var total: Array[int] = _bn_add(_bn_add(_bn_mul(n0, n0), _bn_mul(n1, n1)), _bn_mul(n2, n2))
+	return _bn_cmp(total, _bn_square_shifted(_F_MANT, _F_EXP)) > 0
+
+
+# |a − b|·2^1074 en entier exact, a et b finis. a et −b de même signe : magnitudes ajoutées ;
+# signes opposés : soustraction du plus grand moins le plus petit. Exposants : e >= −1074,
+# donc le décalage e + 1074 est positif ou nul.
+static func _bn_scaled_abs_difference(a: float, b: float) -> Array[int]:
+	var pa: Array = _decompose(absf(a))
+	var pb: Array = _decompose(absf(b))
+	var xa: Array[int] = _bn_shl(_bn_from_int(pa[0]), pa[1] + 1074)
+	var xb: Array[int] = _bn_shl(_bn_from_int(pb[0]), pb[1] + 1074)
+	var same_sign: bool = (a >= 0.0) == (-b >= 0.0)
+	if same_sign:
+		return _bn_add(xa, xb)
+	if _bn_cmp(xa, xb) >= 0:
+		return _bn_sub(xa, xb)
+	return _bn_sub(xb, xa)
+
+
+# Plus petit float64 strictement supérieur à v, pour 0 <= v < F. Pour v >= 0 les bits IEEE
+# croissent avec la valeur : nextUp = bits + 1. Tampon statique pour éviter une allocation par appel.
+static var _next_up_buf: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+
+static func _next_up(v: float) -> float:
+	_next_up_buf.encode_double(0, v)
+	_next_up_buf.encode_s64(0, _next_up_buf.decode_s64(0) + 1)
+	return _next_up_buf.decode_double(0)
 
 
 ## Vecteur unitaire de même direction, sans calcul de la norme réelle : v/|v| =
@@ -207,7 +289,8 @@ func _scaled_norm(m: float) -> float:
 
 
 # Décision du chemin rapide pour 2^1023 < m < F : 1 = overflow sûr, 0 = valide sûr, 2 = indécidable.
-# d = s_f - fl(fl(F/m)²) ; marge 2^-46 >= borne d'erreur (|s_f - s| <= 12u, |t - ρ²| <= 2^-49).
+# d = s_f - fl(fl(F/m)²) ; marge 2^-46 >= borne d'erreur (|s_f - s| <= 12u·s <= 37u, |t - ρ²| <= 13u).
+# Pour norm(), les différences sont exactes : seules les erreurs de division et de somme interviennent.
 # La marge ne change pas le résultat : une marge plus grande ne fait que déclencher davantage de repli.
 func _fast_decision(m: float) -> int:
 	var rho: float = _max_float() / m
@@ -307,6 +390,27 @@ static func _bn_add(a: Array[int], b: Array[int]) -> Array[int]:
 		carry = v >> _LIMB_BITS
 	if carry > 0:
 		out.append(carry)
+	return out
+
+
+# a − b pour a >= b (limbes de 24 bits, petit-boutiste). Précondition : a >= b (assertée par
+# l'emprunt final nul). Résultat normalisé : au moins un limbe, pas de limbes de tête nuls.
+static func _bn_sub(a: Array[int], b: Array[int]) -> Array[int]:
+	var out: Array[int] = []
+	var borrow: int = 0
+	for k in range(a.size()):
+		var v: int = a[k] - borrow
+		if k < b.size():
+			v -= b[k]
+		if v < 0:
+			v += 1 << _LIMB_BITS
+			borrow = 1
+		else:
+			borrow = 0
+		out.append(v)
+	assert(borrow == 0, "_bn_sub : a < b")
+	while out.size() > 1 and out[out.size() - 1] == 0:
+		out.pop_back()
 	return out
 
 
