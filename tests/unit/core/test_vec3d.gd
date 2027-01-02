@@ -9,7 +9,7 @@ extends RefCounted
 
 const SOURCE_PATH: String = "res://src/core/vec3d.gd"
 
-const EXPECTED_ASSERTIONS: int = 579
+const EXPECTED_ASSERTIONS: int = 587
 
 
 func expected_assertions() -> int:
@@ -216,6 +216,7 @@ func _test_distance(t: TestHarness) -> void:
 	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-f_max, 0.0, 0.0)),
 		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence max - (-max) débordante")
 	_test_distance_exact(t, f_max)
+	_test_next_up(t)
 	_test_distance_oracle(t, f_max)
 	_check_error(t, Vec3d.new(NAN, 0.0, 0.0).distance_to(a),
 		OpResult.ErrorCategory.INVALID_VALUE, "distance : NaN en entrée")
@@ -259,6 +260,27 @@ static func _bits_to_float(text: String) -> float:
 	var buf: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
 	buf.encode_s64(0, text.to_int())
 	return buf.decode_double(0)
+
+
+# _next_up : bornes de l'intervalle 0 <= v < F (zéro positif, sous-normaux, passage au normal,
+# plus grand finie). Le tampon est local : les appels intercalés ne doivent rien modifier.
+# Hors domaine : négatifs et -0.0 (jamais transmis par distance_to, m >= 0 par construction).
+func _test_next_up(t: TestHarness) -> void:
+	var tiny: float = pow(2.0, -1074.0)
+	var min_normal: float = pow(2.0, -1022.0)
+	var max_subnormal: float = min_normal - tiny
+	var r1: float = Vec3d._next_up(1.0)
+	t.eq(Vec3d._next_up(0.0), tiny, "next_up : zéro positif -> plus petit sous-normal")
+	t.eq(Vec3d._next_up(tiny), pow(2.0, -1073.0), "next_up : sous-normal minimal")
+	t.eq(Vec3d._next_up(max_subnormal), min_normal, "next_up : plus grand sous-normal -> plus petit normal")
+	t.eq(Vec3d._next_up(min_normal), min_normal + tiny, "next_up : plus petit normal")
+	t.eq(r1, 1.0 + pow(2.0, -52.0), "next_up : 1.0 -> 1 + 2^-52")
+	t.eq(Vec3d._next_up(pow(2.0, 1023.0)), pow(2.0, 1023.0) + pow(2.0, 971.0), "next_up : 2^1023")
+	t.ok(is_inf(Vec3d._next_up(1.7976931348623157e308)),
+		"next_up : v = F (borne exclue du domaine) -> +inf")
+	# Appel intercalé avec une autre entrée : résultat inchangé (pas d'état résiduel).
+	Vec3d._next_up(2.0e300)
+	t.eq(Vec3d._next_up(1.0), r1, "next_up : résultat indépendant des appels précédents")
 
 
 # Distance : cas exacts (F, sous-normaux, signes, décisions) et arithmétique entière.

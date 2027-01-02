@@ -184,13 +184,13 @@ static func _bn_scaled_abs_difference(a: float, b: float) -> Array[int]:
 
 
 # Plus petit float64 strictement supérieur à v, pour 0 <= v < F. Pour v >= 0 les bits IEEE
-# croissent avec la valeur : nextUp = bits + 1. Tampon statique pour éviter une allocation par appel.
-static var _next_up_buf: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
-
+# croissent avec la valeur : nextUp = bits + 1. Tampon local à l'appel : aucun état partagé
+# mutable, donc appels concurrents sans risque (pas de static var écrite pendant le calcul).
 static func _next_up(v: float) -> float:
-	_next_up_buf.encode_double(0, v)
-	_next_up_buf.encode_s64(0, _next_up_buf.decode_s64(0) + 1)
-	return _next_up_buf.decode_double(0)
+	var buf: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+	buf.encode_double(0, v)
+	buf.encode_s64(0, buf.decode_s64(0) + 1)
+	return buf.decode_double(0)
 
 
 ## Vecteur unitaire de même direction, sans calcul de la norme réelle : v/|v| =
