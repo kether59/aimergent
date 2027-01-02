@@ -1,0 +1,287 @@
+# AIMERGENT M1 — Tests unitaires de Vec3d (production : src/core/vec3d.gd)
+# Convention : expose `run_test(t: TestHarness)` et `expected_assertions()`.
+# Contrat : design 01 §9.0 (float64, produit scalaire, norme, distance,
+# normalisation, clamp composante par composante, finitude).
+# Aucune tolérance géométrique : les valeurs sont comparées exactement.
+
+class_name TestVec3d
+extends RefCounted
+
+const SOURCE_PATH: String = "res://src/core/vec3d.gd"
+
+const EXPECTED_ASSERTIONS: int = 227
+
+
+func expected_assertions() -> int:
+	return EXPECTED_ASSERTIONS
+
+
+func run_test(t: TestHarness) -> void:
+	_test_construction(t)
+	_test_finitude(t)
+	_test_dot(t)
+	_test_norm(t)
+	_test_distance(t)
+	_test_normalized(t)
+	_test_clamped(t)
+	_test_integrity(t)
+
+
+# --- Helpers -----------------------------------------------------------------
+
+func _check_float(t: TestHarness, r: OpResult, expected: float, label: String) -> void:
+	t.eq(r.get_status(), OpResult.OpStatus.OK, label + " : statut OK")
+	t.eq(r.get_value(), expected, label + " : valeur")
+
+
+func _check_vec(t: TestHarness, r: OpResult, ex: float, ey: float, ez: float, label: String) -> void:
+	t.eq(r.get_status(), OpResult.OpStatus.OK, label + " : statut OK")
+	var got: Vec3d = r.get_value() as Vec3d
+	t.ok(got != null, label + " : valeur de type Vec3d")
+	t.eq(got.x if got != null else NAN, ex, label + " : x")
+	t.eq(got.y if got != null else NAN, ey, label + " : y")
+	t.eq(got.z if got != null else NAN, ez, label + " : z")
+
+
+func _check_error(t: TestHarness, r: OpResult, category: int, label: String) -> void:
+	t.ok(r.is_error(), label + " : statut ERROR")
+	t.eq(r.get_error_category(), category, label + " : catégorie")
+	t.ok(r.get_value() == null, label + " : aucune valeur exploitable")
+
+
+# Norme valide : statut OK, valeur finie, m <= valeur <= F, valeur > 0 (pas de correction d'arrondi exigée).
+func _check_vec_norm_bounds(t: TestHarness, v: Vec3d, f_max: float, m_min: float, label: String) -> void:
+	var r: OpResult = v.norm()
+	t.eq(r.get_status(), OpResult.OpStatus.OK, label + " : statut OK")
+	var val: float = NAN
+	if r.get_value() != null:
+		val = r.get_value()
+	t.ok(is_finite(val), label + " : valeur finie")
+	t.ok(val >= m_min, label + " : valeur >= m")
+	t.ok(val <= f_max, label + " : valeur <= F")
+	t.ok(val > 0.0, label + " : valeur > 0")
+
+
+# --- Construction ------------------------------------------------------------
+
+func _test_construction(t: TestHarness) -> void:
+	var v: Vec3d = Vec3d.new(1.5, -2.25, 0.0)
+	t.eq(v.x, 1.5, "construction : x conservé")
+	t.eq(v.y, -2.25, "construction : y conservé")
+	t.eq(v.z, 0.0, "construction : z conservé")
+
+	var z: Vec3d = Vec3d.new(0.0, 0.0, 0.0)
+	t.eq(z.x + z.y + z.z, 0.0, "construction : vecteur nul")
+
+	# Le constructeur ne corrige pas les valeurs : la validation est une opération.
+	var raw: Vec3d = Vec3d.new(NAN, INF, -INF)
+	t.ok(is_nan(raw.x), "construction : NaN conservé, non corrigé")
+	t.ok(raw.y == INF and raw.z == -INF, "construction : ±Inf conservés, non corrigés")
+
+
+# --- Finitude ----------------------------------------------------------------
+
+func _test_finitude(t: TestHarness) -> void:
+	t.ok(Vec3d.new(1.0, 2.0, 3.0).has_finite_components(), "finitude : valeurs normales")
+	t.ok(Vec3d.new(-0.0, 0.0, -5.0).has_finite_components(), "finitude : zéros et négatifs")
+	t.ok(not Vec3d.new(NAN, 0.0, 0.0).has_finite_components(), "finitude : NaN rejeté")
+	t.ok(not Vec3d.new(0.0, INF, 0.0).has_finite_components(), "finitude : +Inf rejeté")
+	t.ok(not Vec3d.new(0.0, 0.0, -INF).has_finite_components(), "finitude : -Inf rejeté")
+
+
+# --- Produit scalaire --------------------------------------------------------
+
+func _test_dot(t: TestHarness) -> void:
+	_check_float(t, Vec3d.new(1.0, 2.0, 3.0).dot(Vec3d.new(4.0, 5.0, 6.0)), 32.0, "dot : exemple exact")
+	_check_float(t, Vec3d.new(-1.0, 0.0, 2.0).dot(Vec3d.new(3.0, 7.0, -0.5)), -4.0, "dot : signes mixtes")
+	_check_float(t, Vec3d.new(0.0, 0.0, 0.0).dot(Vec3d.new(9.0, -9.0, 9.0)), 0.0, "dot : vecteur nul")
+
+	var a: Vec3d = Vec3d.new(1.1, 2.2, 3.3)
+	var b: Vec3d = Vec3d.new(4.4, 5.5, 6.6)
+	t.eq(a.dot(b).get_value(), b.dot(a).get_value(), "dot : symétrie exacte")
+
+	# Débordement d'un produit intermédiaire.
+	_check_error(t, Vec3d.new(1.0e200, 0.0, 0.0).dot(Vec3d.new(1.0e200, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "dot : produit débordant")
+	# Débordement de la somme, alors que chaque produit reste fini.
+	_check_error(t, Vec3d.new(1.7e308, 1.7e308, 0.0).dot(Vec3d.new(1.0, 1.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "dot : somme débordante")
+	# Opérande non fini.
+	_check_error(t, Vec3d.new(NAN, 0.0, 0.0).dot(Vec3d.new(1.0, 0.0, 0.0)),
+		OpResult.ErrorCategory.INVALID_VALUE, "dot : NaN en entrée")
+	# LIMITATION CONNUE de dot() (produit naïf, non modifié) : les produits débordent
+	# alors que la somme exacte (0) est représentable. Ce cas est refusé ; il n'est pas
+	# présenté comme une robustesse de dot().
+	_check_error(t, Vec3d.new(1.0e308, 1.0e308, 0.0).dot(Vec3d.new(10.0, -10.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "dot : limitation connue, produits débordants (somme exacte 0)")
+
+
+# --- Norme -------------------------------------------------------------------
+
+func _test_norm(t: TestHarness) -> void:
+	_check_float(t, Vec3d.new(3.0, 4.0, 0.0).norm(), 5.0, "norm : triplet 3-4-0")
+	_check_float(t, Vec3d.new(1.0, 2.0, 2.0).norm(), 3.0, "norm : triplet 1-2-2")
+	_check_float(t, Vec3d.new(0.0, 0.0, 0.0).norm(), 0.0, "norm : vecteur nul")
+	_check_error(t, Vec3d.new(0.0, INF, 0.0).norm(),
+		OpResult.ErrorCategory.INVALID_VALUE, "norm : Inf en entrée")
+	# Grande amplitude : somme des carrés naïve débordante, norme représentable.
+	_check_float(t, Vec3d.new(3.0 * pow(2.0, 1000.0), 4.0 * pow(2.0, 1000.0), 0.0).norm(),
+		5.0 * pow(2.0, 1000.0), "norm : grande amplitude 3-4 (2^1000)")
+	_check_float(t, Vec3d.new(1.0e200, 1.0e200, 1.0e200).norm(),
+		1.0e200 * sqrt(3.0), "norm : carrés naïfs débordants, norme finie")
+	_check_float(t, Vec3d.new(1.7e308, 0.0, 0.0).norm(), 1.7e308, "norm : composante maximale seule")
+	# Petite amplitude : carrés naïfs sous-débordants, norme représentable.
+	_check_float(t, Vec3d.new(1.0e-200, 1.0e-200, 0.0).norm(),
+		1.0e-200 * sqrt(2.0), "norm : petite amplitude (carrés nuls en naïf)")
+	_check_float(t, Vec3d.new(3.0 * pow(2.0, -1074.0), 4.0 * pow(2.0, -1074.0), 0.0).norm(),
+		5.0 * pow(2.0, -1074.0), "norm : subnormales exactes 3-4")
+	_check_float(t, Vec3d.new(pow(2.0, -1074.0), 0.0, 0.0).norm(),
+		pow(2.0, -1074.0), "norm : plus petite subnormale seule")
+	# Résultat réellement non représentable : 1,7e308 · √2 > float64 max.
+	_check_error(t, Vec3d.new(1.7e308, 1.7e308, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : résultat réel débordant")
+
+	# Frontière float64 max : F = (2 - 2^-52) · 2^1023 est exact.
+	var f_max: float = (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
+	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).norm(), f_max, "norm : float64 max seul")
+	# Contrat A : ||v|| > F est un overflow, même si l'arrondi donnerait F.
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -1074.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + subnormale, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -27.0) * f_max, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + 2^-27·max, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, pow(2.0, -26.0) * f_max, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + 2^-26·max, overflow (contrat A)")
+	_check_error(t, Vec3d.new(f_max, 0.0, pow(2.0, -1074.0)).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + subnormale en z, overflow")
+	_check_error(t, Vec3d.new(f_max, f_max, 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm : max + max, débordement réel")
+	# B0 : au plus une composante non nulle, norme exacte = m.
+	var f_below: float = f_max - pow(2.0, 971.0)
+	_check_float(t, Vec3d.new(f_below, 0.0, 0.0).norm(), f_below, "norm B0 : max - ulp seul")
+	_check_float(t, Vec3d.new(pow(2.0, -1074.0), 0.0, 0.0).norm(), pow(2.0, -1074.0), "norm B0 : subnormale seule")
+	# B3 en repli exact : max - ulp avec composante secondaire sous la frontière (valide) ou au-dessus (overflow).
+	_check_vec_norm_bounds(t, Vec3d.new(f_below, pow(2.0, 997.0), 0.0), f_max, f_below, "norm B3 : max-ulp, 2^997 (valide exact)")
+	_check_error(t, Vec3d.new(f_below, pow(2.0, 998.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm B3 : max-ulp, 2^998 (overflow exact)")
+	_check_error(t, Vec3d.new(f_below, pow(2.0, 999.0), 0.0).norm(),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "norm B3 : max-ulp, 2^999 (overflow exact)")
+	_check_vec_norm_bounds(t, Vec3d.new(f_below, pow(2.0, -1074.0), 0.0), f_max, f_below, "norm B3 : max-ulp, subnormale (valide)")
+	# B3 : les trois issues de la décision rapide, vérifiées directement.
+	# Chemin rapide « overflow sûr » (décision 1) : ||v||² ≈ 2·m², très au-dessus de F².
+	t.eq(Vec3d.new(1.7e308, 1.7e308, 0.0)._fast_decision(1.7e308), 1, "norm B3 : décision rapide overflow")
+	# Chemin rapide « valide sûr » (décision 0) : ||v||² ≈ m²(1 + 3,4e-5), sous F² avec marge.
+	var v_fast_valid: Vec3d = Vec3d.new(1.7e308, 1.0e307, 0.0)
+	t.eq(v_fast_valid._fast_decision(1.7e308), 0, "norm B3 : décision rapide valide")
+	_check_vec_norm_bounds(t, v_fast_valid, f_max, 1.7e308, "norm B3 : chemin rapide valide (1.7e308, 1e307, 0)")
+	# Repli exact (décision 2) : écart à F² inférieur à la marge, arbitrage en arithmétique entière.
+	t.eq(Vec3d.new(f_below, pow(2.0, 997.0), 0.0)._fast_decision(f_below), 2, "norm B3 : décision indécidable, repli exact")
+	# B1 : amplitudes très différentes, valeur >= m, finie, > 0.
+	_check_vec_norm_bounds(t, Vec3d.new(1.0e-300, 1.0e300, 1.0e-5), f_max, 1.0e300, "norm B1 : amplitudes très différentes")
+	_check_vec_norm_bounds(t, Vec3d.new(pow(2.0, -1074.0), pow(2.0, -1074.0), pow(2.0, -1074.0)), f_max, pow(2.0, -1074.0), "norm B1 : trois subnormales proches de zéro")
+
+
+# --- Distance ----------------------------------------------------------------
+
+func _test_distance(t: TestHarness) -> void:
+	var a: Vec3d = Vec3d.new(1.0, 2.0, 3.0)
+	var b: Vec3d = Vec3d.new(4.0, 6.0, 3.0)
+	_check_float(t, a.distance_to(b), 5.0, "distance : triplet 3-4-0")
+	_check_float(t, a.distance_to(a), 0.0, "distance : point identique")
+	t.eq(a.distance_to(b).get_value(), b.distance_to(a).get_value(), "distance : symétrie exacte")
+	# Distance représentable dont la somme naïve des carrés déborde.
+	_check_float(t, Vec3d.new(1.0e308, 1.0e308, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)),
+		1.0e308 * sqrt(2.0), "distance : carrés naïfs débordants, distance finie")
+	# Différences grandes, distance représentable (1,5e308 ; carré naïf débordant).
+	_check_float(t, Vec3d.new(1.0e308, 0.0, 0.0).distance_to(Vec3d.new(-5.0e307, 0.0, 0.0)),
+		1.0e308 + 5.0e307, "distance : grandes différences, distance finie")
+	# Distance très petite : carrés naïfs sous-débordants.
+	_check_float(t, Vec3d.new(3.0 * pow(2.0, -600.0), 4.0 * pow(2.0, -600.0), 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)),
+		5.0 * pow(2.0, -600.0), "distance : très petite amplitude")
+	# Différence débordante : distance réellement non représentable.
+	_check_error(t, Vec3d.new(1.7e308, 0.0, 0.0).distance_to(Vec3d.new(-1.7e308, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence débordante (distance non représentable)")
+	_check_error(t, Vec3d.new(1.7e308, 1.7e308, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : norme réelle débordante")
+	# Frontière : distance float64 max exacte ; excès sous 1/2 ulp arrondi à max.
+	var f_max: float = (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
+	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(0.0, 0.0, 0.0)), f_max,
+		"distance : float64 max exacte")
+	_check_float(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-pow(2.0, -1074.0), 0.0, 0.0)), f_max,
+		"distance : différence max + subnormale, soustraction arrondie à max (limite connue, distance_to hors périmètre)")
+	# Différence qui déborde à partir d'opérandes finis : distance non représentable.
+	_check_error(t, Vec3d.new(f_max, 0.0, 0.0).distance_to(Vec3d.new(-f_max, 0.0, 0.0)),
+		OpResult.ErrorCategory.NUMERIC_OVERFLOW, "distance : différence max - (-max) débordante")
+	_check_error(t, Vec3d.new(NAN, 0.0, 0.0).distance_to(a),
+		OpResult.ErrorCategory.INVALID_VALUE, "distance : NaN en entrée")
+
+
+# --- Normalisation -----------------------------------------------------------
+
+func _test_normalized(t: TestHarness) -> void:
+	_check_vec(t, Vec3d.new(3.0, 0.0, 0.0).normalized(), 1.0, 0.0, 0.0, "normalized : axe x")
+	_check_vec(t, Vec3d.new(0.0, 0.0, 2.0).normalized(), 0.0, 0.0, 1.0, "normalized : axe z")
+	_check_vec(t, Vec3d.new(1.0, 2.0, 2.0).normalized(), 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, "normalized : 1-2-2")
+
+	# Vecteur nul : erreur explicite, jamais une direction de remplacement.
+	_check_error(t, Vec3d.new(0.0, 0.0, 0.0).normalized(),
+		OpResult.ErrorCategory.INVALID_VALUE, "normalized : vecteur nul")
+	# Grande amplitude (carrés naïfs débordants) : normalisation exacte.
+	_check_vec(t, Vec3d.new(1.0e200, 1.0e200, 1.0e200).normalized(),
+		1.0 / sqrt(3.0), 1.0 / sqrt(3.0), 1.0 / sqrt(3.0), "normalized : grande amplitude égale")
+	_check_vec(t, Vec3d.new(1.7e308, 0.0, 0.0).normalized(), 1.0, 0.0, 0.0, "normalized : composante maximale")
+	var f_max: float = (2.0 - pow(2.0, -52.0)) * pow(2.0, 1023.0)
+	_check_vec(t, Vec3d.new(f_max, f_max, 0.0).normalized(), 1.0 / sqrt(2.0), 1.0 / sqrt(2.0), 0.0,
+		"normalized : max et max (pas de débordement)")
+	_check_vec(t, Vec3d.new(3.0 * pow(2.0, 1000.0), 4.0 * pow(2.0, 1000.0), 0.0).normalized(),
+		0.6, 0.8, 0.0, "normalized : grande amplitude 3-4")
+	# Petite amplitude (carrés naïfs sous-débordants) : normalisation exacte.
+	_check_vec(t, Vec3d.new(pow(2.0, -1074.0), 0.0, 0.0).normalized(), 1.0, 0.0, 0.0, "normalized : plus petite subnormale")
+	_check_vec(t, Vec3d.new(3.0 * pow(2.0, -600.0), 4.0 * pow(2.0, -600.0), 0.0).normalized(),
+		0.6, 0.8, 0.0, "normalized : très petite amplitude 3-4")
+	_check_vec(t, Vec3d.new(3.0 * pow(2.0, -1074.0), 4.0 * pow(2.0, -1074.0), 0.0).normalized(),
+		0.6, 0.8, 0.0, "normalized : subnormales 3-4")
+	_check_error(t, Vec3d.new(NAN, 0.0, 1.0).normalized(),
+		OpResult.ErrorCategory.INVALID_VALUE, "normalized : NaN en entrée")
+
+	# L'opérande n'est pas modifié.
+	var src: Vec3d = Vec3d.new(3.0, 4.0, 0.0)
+	var unit: OpResult = src.normalized()
+	t.eq(src.x, 3.0, "normalized : opérande x inchangé")
+	t.eq(src.y, 4.0, "normalized : opérande y inchangé")
+	t.eq(src.z, 0.0, "normalized : opérande z inchangé")
+	t.ok(unit.get_value() != src, "normalized : nouvelle instance retournée")
+
+
+# --- Clamp -------------------------------------------------------------------
+
+func _test_clamped(t: TestHarness) -> void:
+	var lo: Vec3d = Vec3d.new(0.0, 0.0, 0.0)
+	var hi: Vec3d = Vec3d.new(1.0, 1.0, 1.0)
+
+	_check_vec(t, Vec3d.new(-1.0, 0.5, 2.0).clamped(lo, hi), 0.0, 0.5, 1.0, "clamped : bornes croisées")
+	_check_vec(t, Vec3d.new(0.25, 0.5, 0.75).clamped(lo, hi), 0.25, 0.5, 0.75, "clamped : déjà dans les bornes")
+	_check_vec(t, Vec3d.new(5.0, 5.0, 5.0).clamped(Vec3d.new(2.0, 2.0, 2.0), Vec3d.new(2.0, 2.0, 2.0)),
+		2.0, 2.0, 2.0, "clamped : lo == hi")
+	# Bornes incohérentes (lo > hi en x) : erreur, pas de correction.
+	_check_error(t, Vec3d.new(0.5, 0.5, 0.5).clamped(Vec3d.new(2.0, 0.0, 0.0), hi),
+		OpResult.ErrorCategory.INVALID_VALUE, "clamped : lo > hi")
+	_check_error(t, Vec3d.new(0.5, 0.5, 0.5).clamped(Vec3d.new(NAN, 0.0, 0.0), hi),
+		OpResult.ErrorCategory.INVALID_VALUE, "clamped : borne NaN")
+	_check_error(t, Vec3d.new(NAN, 0.5, 0.5).clamped(lo, hi),
+		OpResult.ErrorCategory.INVALID_VALUE, "clamped : valeur NaN")
+
+	var v: Vec3d = Vec3d.new(-1.0, 0.5, 2.0)
+	var out: OpResult = v.clamped(lo, hi)
+	t.eq(v.x, -1.0, "clamped : opérande x inchangé")
+	t.eq(lo.x + lo.y + lo.z, 0.0, "clamped : borne inférieure inchangée")
+	t.eq(hi.x + hi.y + hi.z, 3.0, "clamped : borne supérieure inchangée")
+	t.ok(out.get_value() != v, "clamped : nouvelle instance retournée")
+
+
+# --- Intégrité ---------------------------------------------------------------
+
+func _test_integrity(t: TestHarness) -> void:
+	var text: String = FileAccess.get_file_as_string(SOURCE_PATH)
+	t.ok(text != "", "intégrité : source lisible")
+	t.ok(not text.contains("Vector3"), "intégrité : aucune dépendance à Vector3 dans Vec3d")
+	t.ok(Vec3d.new(0.0, 0.0, 0.0) is RefCounted, "intégrité : RefCounted, pas un Node")
